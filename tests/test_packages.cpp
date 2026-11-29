@@ -1,0 +1,194 @@
+#include <doctest/doctest.h>
+
+#include "script.hpp"
+
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// A package directory that is removed at the end of the test.
+struct Directory {
+    fs::path root = fs::temp_directory_path() / "forgeexten_test_packages";
+
+    Directory() {
+        fs::remove_all(root);
+        fs::create_directories(root / "packages");
+    }
+    ~Directory() { fs::remove_all(root); }
+
+    void write(const std::string &path, const std::string &text) const {
+        const fs::path file = root / path;
+        fs::create_directories(file.parent_path());
+        std::ofstream(file) << text;
+    }
+
+    void package(const std::string &name, const std::string &init,
+                 const std::string &depends = "") const {
+        write("packages/" + name + "/package.lua",
+              "return { name = '" + name +
+                  "', version = '1.0.0', depends = { " + depends + " } }");
+        write("packages/" + name + "/init.lua", init);
+    }
+
+    Content load() const { return load_packages((root / "packages").string()); }
+
+    std::string error() const {
+        try {
+            load();
+        } catch (const std::exception &error) {
+            return error.what();
+        }
+        return "";
+    }
+};
+
+bool contains(const std::string &text, const char *part) {
+    return text.find(part) != std::string::npos;
+}
+
+const char *base_init = R"(
+register.component("base:c", { n = 1, m = 2 })
+register.component("base:extra", { k = 3 })
+register.entity("base:e", { components = { ["base:c"] = { n = 10 } } })
+)";
+
+} // namespace
+
+TEST_CASE("packages load after their dependencies, ties by name") {
+    Directory directory;
+    directory.package("zlib", "register.component('zlib:c', {})");
+    directory.package("beta", "register.component('beta:c', {})");
+    directory.package("alpha", "register.component('alpha:c', {})", "'zlib'");
+    const Content content = directory.load();
+    REQUIRE(content.components.size() == 3);
+    CHECK(content.components[0].name == "beta:c");
+    CHECK(content.components[1].name == "zlib:c");
+    CHECK(content.components[2].name == "alpha:c");
+}
+
+TEST_CASE("a dependent package overrides fields and adds components") {
+    Directory directory;
+    directory.package("base", base_init);
+    directory.package("mod",
+                      "register.override.entity('base:e', { components = { "
+                      "['base:c'] = { m = 20 }, ['base:extra'] = {} } })",
+                      "'base'");
+    const Content content = directory.load();
+    const EntityType &entity = content.entities.at(0);
+    REQUIRE(entity.components.size() == 2);
+    // fields are sorted by name: m, n
+    CHECK(entity.components[0].values == std::vector<float>{20, 10});
+    CHECK(entity.components[1].values == std::vector<float>{3});
+}
+
+TEST_CASE("invalid packages stop the boot with a message") {
+    const std::string override_call =
+        "register.override.entity('base:e', { components = {} })";
+    SUBCASE("override without the dependency") {
+        Directory directory;
+        directory.package("base", base_init);
+        directory.package("mod", override_call);
+        CHECK(contains(directory.error(), "depends on 'base'"));
+    }
+    SUBCASE("override of an unknown entity") {
+        Directory directory;
+        directory.package("base", "");
+        directory.package("mod", override_call, "'base'");
+        CHECK(contains(directory.error(), "unknown entity"));
+    }
+    SUBCASE("foreign namespace") {
+        Directory directory;
+        directory.package("mod", "register.component('base:c', {})");
+        CHECK(contains(directory.error(), "namespace of package 'mod'"));
+    }
+    SUBCASE("missing dependency") {
+        Directory directory;
+        directory.package("mod", "", "'nothing'");
+        CHECK(contains(directory.error(), "which is missing"));
+    }
+    SUBCASE("cycle") {
+        Directory directory;
+        directory.package("a", "", "'b'");
+        directory.package("b", "", "'a'");
+        CHECK(contains(directory.error(), "cycle"));
+    }
+    SUBCASE("no package") {
+        Directory directory;
+        CHECK(contains(directory.error(), "no package"));
+    }
+    SUBCASE("manifest problems") {
+        const struct {
+            const char *manifest;
+            const char *expected;
+        } cases[] = {
+            {"", "must return a table"},
+            {"return 1", "must be a table"},
+            {"return { name = 'other', version = '1.0.0' }", "folder name"},
+            {"return { name = 'p', version = '1.0' }", "look like 1.2.3"},
+            {"return { name = 'p', version = '1..0' }", "look like 1.2.3"},
+            {"return { name = 'p', version = '1.0.0', x = 1 }",
+             "unknown key 'x'"},
+            {"return { name = tostring('p'), version = '1.0.0' }", "tostring"},
+        };
+        for (const auto &test : cases) {
+            Directory directory;
+            directory.package("p", "");
+            directory.write("packages/p/package.lua", test.manifest);
+            CAPTURE(test.manifest);
+            CHECK(contains(directory.error(), test.expected));
+        }
+    }
+}
+
+TEST_CASE("include runs files of the package") {
+    Directory directory;
+    directory.package("p", "include('sub/part.lua')");
+    directory.write("packages/p/sub/part.lua", "register.component('p:c', {})");
+    CHECK(directory.load().components.size() == 1);
+}
+
+TEST_CASE("scripts cannot read outside their package or compile code") {
+    Directory directory;
+    directory.write("secret.lua", "register.component('p:secret', {})");
+    directory.package("other", "");
+    const struct {
+        const char *init;
+        const char *expected;
+    } cases[] = {
+        {"include('../../secret.lua')", "not a path inside"},
+        {"include('../other/init.lua')", "not a path inside"},
+        {"include('/etc/hostname.lua')", "not a path inside"},
+        {"include('init')", "must be a .lua file"},
+        {"include('nothing.lua')", "was not found"},
+        {"include('link.lua')", "leads outside"},
+        {"include('init.lua')", "nested too deeply"},
+        {"assert(dofile == nil and loadfile == nil and load == nil and "
+         "require == nil and io == nil and os == nil, 'open') "
+         "error('closed')",
+         "closed"},
+        {"\x1bLua", "binary"},
+    };
+    for (const auto &test : cases) {
+        directory.package("p", test.init);
+        const fs::path link = directory.root / "packages/p/link.lua";
+        fs::remove(link);
+        fs::create_symlink(directory.root / "secret.lua", link);
+        CAPTURE(test.init);
+        const std::string error = directory.error();
+        CAPTURE(error);
+        CHECK(contains(error, test.expected));
+    }
+}
+
+TEST_CASE("one package does not see the globals of another") {
+    Directory directory;
+    directory.package("a", "register = nil shared = 1");
+    directory.package("b", "assert(shared == nil) "
+                           "register.component('b:c', {})");
+    CHECK(directory.load().components.size() == 1);
+}

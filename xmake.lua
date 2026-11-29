@@ -24,7 +24,7 @@ target("ForgeExten")
     add_files("src/*.cpp")
     add_includedirs("include")
     add_packages("lua", "sol2")
-    -- scripts/ is looked up relative to the repository root
+    -- packages/ is looked up relative to the repository root
     set_rundir("$(projectdir)")
 
 target("tests")

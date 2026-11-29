@@ -19,7 +19,7 @@
 - A component, and an entity, must be registered before it is referred to.
 - Names are `namespace:name`. Unknown keys and wrong types stop the boot. `speed` fields used by `swing` must be greater than zero at boot.
 
-[`scripts/door.lua`](../../scripts/door.lua) is the working example.
+[`packages/base/init.lua`](../../packages/base/init.lua) is the working example. Packages are described in [ADR 0005](0005-packages-and-mods.md).
 
 ## Alternatives
 
@@ -52,7 +52,7 @@ Not covered: several component combinations, memory use, boot time.
 - a game needs logic that behaviors express poorly;
 - profiling a game shows field access or matching as a bottleneck (resolve columns once per system, or add an owning group);
 - mods need to change the order of, or replace, another mod's system;
-- the engine accepts third-party mods (scripts are not sandboxed).
+- the engine accepts third-party mods (script time and memory are not limited).
 
 ## Sources
 

@@ -2,14 +2,28 @@
 
 #include <sol/sol.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 
 namespace {
 
+namespace fs = std::filesystem;
+
 constexpr double max_ticks = 1000000;
+constexpr int max_include_depth = 16;
+
+struct Package {
+    std::string name;
+    std::string version;
+    std::vector<std::string> depends;
+    fs::path root;
+};
 
 // What behavior.*() returns to the script, before register.system resolves the
 // "alias.field" references.
@@ -143,9 +157,14 @@ std::uint32_t read_ticks(const sol::object &value, const std::string &what) {
     return static_cast<std::uint32_t>(result);
 }
 
+std::string_view namespace_of(std::string_view name) {
+    return name.substr(0, name.find(':'));
+}
+
 class Loader {
   public:
     Content content;
+    const Package *package = nullptr; // the one being loaded, if any
 
     void component(const sol::object &name_value, const sol::object &fields) {
         ComponentType type;
@@ -166,30 +185,26 @@ class Loader {
     void entity(const sol::object &name_value, const sol::object &definition) {
         EntityType type;
         type.name = new_name(content.entities, name_value, "entity name");
-        const Table table = read_table(definition, type.name);
-        reject_unknown_keys(table, type.name, {"components"});
-        const std::string what = type.name + ".components";
-        for (const auto &[name, overrides] :
-             read_table(take(table, "components"), what)) {
-            const ComponentId id = component_id(name, what);
-            const ComponentType &component_type = content.components[id];
-            ComponentValues entry{id, {}};
-            for (const Field &field : component_type.fields) {
-                entry.values.push_back(field.initial);
-            }
-            const std::string where = what + "." + name;
-            for (const auto &[field, value] : read_table(overrides, where)) {
-                const auto index = find_named(component_type.fields, field);
-                if (!index) {
-                    fail(where + " has unknown key '" + field + "'");
-                }
-                entry.values[*index] =
-                    read_value(value, component_type.fields[*index].type,
-                               where + "." + field);
-            }
-            type.components.push_back(std::move(entry));
-        }
+        apply_components(type, definition, type.name);
         content.entities.push_back(std::move(type));
+    }
+
+    // Changes fields of, or adds components to, an entity of a dependency.
+    void override_entity(const sol::object &name_value,
+                         const sol::object &definition) {
+        const std::string name = read_name(name_value, "override name");
+        const auto index = find_named(content.entities, name);
+        if (!index) {
+            fail("override: unknown entity '" + name + "'");
+        }
+        const std::string_view owner = namespace_of(name);
+        if (package == nullptr || std::ranges::find(package->depends, owner) ==
+                                      package->depends.end()) {
+            fail("override of '" + name +
+                 "' needs a package that depends on '" + std::string(owner) +
+                 "'");
+        }
+        apply_components(content.entities[*index], definition, name);
     }
 
     void system(const sol::object &name_value, const sol::object &definition) {
@@ -313,14 +328,51 @@ class Loader {
 
   private:
     template <class T>
-    static std::string new_name(const std::vector<T> &existing,
-                                const sol::object &value,
-                                const std::string &what) {
+    std::string new_name(const std::vector<T> &existing,
+                         const sol::object &value,
+                         const std::string &what) const {
         std::string name = read_name(value, what);
+        if (package != nullptr && namespace_of(name) != package->name) {
+            fail(what + " '" + name +
+                 "' must be in the namespace of package '" + package->name +
+                 "'");
+        }
         if (find_named(existing, name)) {
             fail("'" + name + "' is already registered");
         }
         return name;
+    }
+
+    void apply_components(EntityType &type, const sol::object &definition,
+                          const std::string &name) const {
+        const Table table = read_table(definition, name);
+        reject_unknown_keys(table, name, {"components"});
+        const std::string what = name + ".components";
+        for (const auto &[component, overrides] :
+             read_table(take(table, "components"), what)) {
+            const ComponentId id = component_id(component, what);
+            const ComponentType &component_type = content.components[id];
+            auto entry = std::ranges::find(type.components, id,
+                                           &ComponentValues::component);
+            if (entry == type.components.end()) {
+                ComponentValues values{id, {}};
+                for (const Field &field : component_type.fields) {
+                    values.values.push_back(field.initial);
+                }
+                entry = type.components.insert(type.components.end(),
+                                               std::move(values));
+            }
+            const std::string where = what + "." + component;
+            for (const auto &[field, value] : read_table(overrides, where)) {
+                const auto index = find_named(component_type.fields, field);
+                if (!index) {
+                    fail(where + " has unknown key '" + field + "'");
+                }
+                entry->values[*index] =
+                    read_value(value, component_type.fields[*index].type,
+                               where + "." + field);
+            }
+        }
     }
 
     ComponentId component_id(const std::string &name,
@@ -424,11 +476,21 @@ BehaviorCall read_call(const std::string &kind, const sol::object &arguments,
     return call;
 }
 
-template <class Run> Content load(Run &&run) {
-    Loader loader;
-    sol::state lua;
+// Source only: precompiled chunks can crash the Lua VM.
+sol::protected_function_result run_text(sol::state &lua, std::string_view code,
+                                        const std::string &chunk_name) {
+    return lua.safe_script(code, sol::script_throw_on_error, chunk_name,
+                           sol::load_mode::text);
+}
+
+// The libraries and the registration API a script can use. Nothing in them
+// reads files or compiles new code.
+void open_api(sol::state &lua, Loader &loader) {
     lua.open_libraries(sol::lib::base, sol::lib::math, sol::lib::string,
                        sol::lib::table);
+    for (const char *name : {"dofile", "loadfile", "load"}) {
+        lua[name] = sol::lua_nil;
+    }
 
     sol::table api = lua.create_named_table("register");
     const auto bind = [&](const char *key, auto method) {
@@ -441,6 +503,11 @@ template <class Run> Content load(Run &&run) {
     bind("entity", &Loader::entity);
     bind("system", &Loader::system);
     bind("scene", &Loader::scene);
+    sol::table override_api = api.create_named("override");
+    override_api.set_function(
+        "entity", [&loader](sol::object name, sol::object definition) {
+            loader.override_entity(name, definition);
+        });
 
     sol::table behavior = lua.create_named_table("behavior");
     behavior.set_function("swing", [](sol::object arguments) {
@@ -459,18 +526,176 @@ template <class Run> Content load(Run &&run) {
                   read_string(component, std::string("behavior.") + kind)}}};
         });
     }
+}
 
-    run(lua);
-    loader.finish();
-    return std::move(loader.content);
+bool is_file_part(std::string_view part) {
+    return !part.empty() &&
+           part.find_first_not_of("abcdefghijklmnopqrstuvwxyz"
+                                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+               std::string_view::npos;
+}
+
+// `relative` is like "doors/wooden.lua". The result stays inside the package,
+// even through symbolic links.
+std::string read_package_file(const Package &package,
+                              const std::string &relative) {
+    const std::string what = "package " + package.name + ": '" + relative + "'";
+    std::string_view rest = relative;
+    if (!rest.ends_with(".lua")) {
+        fail(what + " must be a .lua file");
+    }
+    rest.remove_suffix(4);
+    for (std::size_t slash = rest.find('/'); slash != std::string_view::npos;
+         slash = rest.find('/')) {
+        if (!is_file_part(rest.substr(0, slash))) {
+            fail(what + " is not a path inside the package");
+        }
+        rest.remove_prefix(slash + 1);
+    }
+    if (!is_file_part(rest)) {
+        fail(what + " is not a path inside the package");
+    }
+    std::error_code error;
+    const fs::path file = fs::canonical(package.root / relative, error);
+    if (error || !fs::is_regular_file(file)) {
+        fail(what + " was not found");
+    }
+    const fs::path inside =
+        file.lexically_relative(fs::canonical(package.root));
+    if (inside.empty() || *inside.begin() == "..") {
+        fail(what + " leads outside the package");
+    }
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) {
+        fail(what + " cannot be read");
+    }
+    return {std::istreambuf_iterator<char>(stream), {}};
+}
+
+Package read_manifest(const fs::path &root) {
+    Package package;
+    package.root = root;
+    package.name = root.filename().string();
+    if (!is_identifier(package.name)) {
+        fail("package folder '" + package.name + "' must use a-z, 0-9 and _");
+    }
+    const std::string what = "package " + package.name + ": package.lua";
+    sol::state lua; // no libraries: a manifest is data
+    const auto result = run_text(lua, read_package_file(package, "package.lua"),
+                                 "@" + package.name + "/package.lua");
+    if (result.return_count() != 1) {
+        fail(what + " must return a table");
+    }
+    const Table table = read_table(result.get<sol::object>(), what);
+    reject_unknown_keys(table, what, {"name", "version", "depends"});
+    if (read_string(take(table, "name"), what + ".name") != package.name) {
+        fail(what + ".name must be the folder name");
+    }
+    package.version = read_string(take(table, "version"), what + ".version");
+    if (std::ranges::count(package.version, '.') != 2 ||
+        package.version.find_first_not_of("0123456789.") != std::string::npos ||
+        package.version.starts_with('.') || package.version.ends_with('.') ||
+        package.version.find("..") != std::string::npos) {
+        fail(what + ".version must look like 1.2.3");
+    }
+    if (const auto depends = take(table, "depends"); !is_nil(depends)) {
+        for (const auto &value : read_list(depends, what + ".depends")) {
+            package.depends.push_back(read_string(value, what + ".depends"));
+        }
+    }
+    return package;
+}
+
+std::vector<Package> find_packages(const std::string &directory) {
+    if (!fs::is_directory(directory)) {
+        fail("package directory '" + directory + "' was not found");
+    }
+    std::vector<Package> packages;
+    for (const fs::directory_entry &entry : fs::directory_iterator(directory)) {
+        if (entry.is_directory() &&
+            !entry.path().filename().string().starts_with('.')) {
+            packages.push_back(read_manifest(entry.path()));
+        }
+    }
+    if (packages.empty()) {
+        fail("no package in '" + directory + "'");
+    }
+    std::ranges::sort(packages, {}, &Package::name);
+    return packages;
+}
+
+// Takes, again and again, the first package by name whose dependencies are all
+// in. `packages` must be sorted by name.
+std::vector<Package> load_order(std::vector<Package> packages) {
+    const auto has = [](const std::vector<Package> &list,
+                        const std::string &name) {
+        return std::ranges::find(list, name, &Package::name) != list.end();
+    };
+    for (const Package &package : packages) {
+        for (const std::string &needed : package.depends) {
+            if (!has(packages, needed)) {
+                fail("package " + package.name + " depends on '" + needed +
+                     "', which is missing");
+            }
+        }
+    }
+    std::vector<Package> ordered;
+    for (std::size_t round = 0, n = packages.size(); round < n; ++round) {
+        const auto ready =
+            std::ranges::find_if(packages, [&](const Package &package) {
+                return std::ranges::all_of(package.depends,
+                                           [&](const std::string &needed) {
+                                               return has(ordered, needed);
+                                           });
+            });
+        if (ready == packages.end()) {
+            fail("a dependency cycle blocks package " + packages.front().name);
+        }
+        ordered.push_back(std::move(*ready));
+        packages.erase(ready);
+    }
+    return ordered;
+}
+
+// Each package gets its own Lua state, so that one cannot change the globals
+// another one sees.
+void run_package(Loader &loader, const Package &package) {
+    sol::state lua;
+    open_api(lua, loader);
+    int depth = 0;
+    const auto include = [&](const std::string &relative) {
+        if (depth >= max_include_depth) {
+            fail("package " + package.name + ": include is nested too deeply");
+        }
+        ++depth;
+        run_text(lua, read_package_file(package, relative),
+                 "@" + package.name + "/" + relative);
+        --depth;
+    };
+    lua.set_function("include", [&](sol::object path) {
+        include(read_string(path, "include"));
+    });
+    loader.package = &package;
+    include("init.lua");
+    loader.package = nullptr;
 }
 
 } // namespace
 
 Content load_script(std::string_view source) {
-    return load([source](sol::state &lua) { lua.script(source); });
+    Loader loader;
+    sol::state lua;
+    open_api(lua, loader);
+    run_text(lua, source, "script");
+    loader.finish();
+    return std::move(loader.content);
 }
 
-Content load_script_file(const std::string &path) {
-    return load([&path](sol::state &lua) { lua.script_file(path); });
+Content load_packages(const std::string &directory) {
+    Loader loader;
+    for (const Package &package : load_order(find_packages(directory))) {
+        run_package(loader, package);
+    }
+    loader.finish();
+    return std::move(loader.content);
 }

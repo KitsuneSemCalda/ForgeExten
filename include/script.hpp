@@ -5,7 +5,13 @@
 #include <string>
 #include <string_view>
 
-// Boot only. Both run a script and return what it registered, and throw on a
-// script error or an invalid registration.
+// Boot only. Both return what the scripts registered, and throw on a script
+// error, an invalid package or an invalid registration.
+
+// A single script that belongs to no package.
 Content load_script(std::string_view source);
-Content load_script_file(const std::string &path);
+
+// Every package in `directory`, each after the packages it depends on, ties
+// broken by name. A package registers only names in its own namespace, and
+// reads only its own files.
+Content load_packages(const std::string &directory);

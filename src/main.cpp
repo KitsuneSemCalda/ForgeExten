@@ -65,7 +65,7 @@ void play(Game &game, const Scene &scene) {
 int main(int argc, char **argv) {
     Content content;
     try {
-        content = load_script_file(argc > 1 ? argv[1] : "scripts/door.lua");
+        content = load_packages(argc > 1 ? argv[1] : "packages");
     } catch (const std::exception &error) {
         std::cerr << "boot failed: " << error.what() << '\n';
         return 1;

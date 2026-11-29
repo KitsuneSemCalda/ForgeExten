@@ -32,7 +32,7 @@ struct Door {
     Entity entity;
 
     explicit Door(std::uint32_t capacity = 4)
-        : game(load_script_file("scripts/door.lua"), capacity) {
+        : game(load_packages("packages"), capacity) {
         rotation = component("base:rotation");
         swing = component("base:swing");
         lock = component("base:lock");
