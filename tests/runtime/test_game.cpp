@@ -26,7 +26,7 @@ void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
 namespace {
 
-// The shipped door, driven through the names its script registers.
+// The door fixture, driven through the names its script registers.
 struct Door {
     runtime::Game game;
     ecs::ComponentId rotation, swing, lock;
@@ -34,7 +34,8 @@ struct Door {
     ecs::Entity entity;
 
     explicit Door(std::uint32_t capacity = 4)
-        : game(script::load_packages("packages"), capacity) {
+        : game(script::load_packages("tests/fixtures/door/packages"),
+               capacity) {
         rotation = component("base:rotation");
         swing = component("base:swing");
         lock = component("base:lock");

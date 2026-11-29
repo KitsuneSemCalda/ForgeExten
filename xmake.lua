@@ -23,18 +23,42 @@ if has_config("sanitize") then
     add_cxflags("-fno-sanitize-recover=all")
 end
 
+-- Embeds skills/<name>/SKILL.md as <name>.h. The stock utils.bin2c rule names
+-- headers after the file, so the SKILL.md files would overwrite each other.
+rule("embed_skills")
+    set_extensions(".md")
+    add_orders("embed_skills", "c++.build.modules.builder")
+    on_load(function (target)
+        local headerdir = path.join(target:autogendir(), "skills")
+        os.mkdir(headerdir)
+        target:add("includedirs", headerdir)
+    end)
+    on_preparecmd_file(function (target, batchcmds, sourcefile, opt)
+        import("rules.utils.bin2c.utils", {alias = "bin2c", rootdir = os.programdir()})
+        local name = path.filename(path.directory(sourcefile))
+        local headerfile = path.join(target:autogendir(), "skills", name .. ".h")
+        bin2c.generate_headerfile(target, batchcmds, sourcefile,
+            {headerfile = headerfile, progress = opt.progress})
+        batchcmds:add_depfiles(sourcefile)
+        batchcmds:set_depmtime(os.mtime(headerfile))
+        batchcmds:set_depcache(target:dependfile(headerfile))
+    end)
+rule_end()
+
 target("ForgeExten")
     set_kind("binary")
     add_files("src/**.cpp")
+    add_files("skills/*/SKILL.md", {rules = "embed_skills"})
     add_includedirs("include")
     add_packages("lua", "sol2", "spdlog")
-    -- packages/ is looked up relative to the repository root
+    -- paths given to `xmake run ForgeExten` are relative to the repository root
     set_rundir("$(projectdir)")
 
 target("tests")
     set_kind("binary")
     set_default(false)
     add_files("tests/**.cpp", "src/**.cpp|main.cpp")
+    add_files("skills/*/SKILL.md", {rules = "embed_skills"})
     add_includedirs("include")
     add_packages("lua", "sol2", "spdlog", "doctest")
     set_rundir("$(projectdir)")

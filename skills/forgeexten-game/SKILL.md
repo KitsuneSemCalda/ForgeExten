@@ -1,0 +1,56 @@
+---
+name: forgeexten-game
+description: Create a ForgeExten game or mod and organize its packages - folder layout, package.lua manifest, dependencies, load order, namespaces and overriding another package's entities. Use when starting a game, adding a package or mod, or splitting content into files.
+---
+
+# ForgeExten games and packages
+
+## New game
+
+```sh
+ForgeExten new my_game      # a-z, 0-9 and _; refuses an existing path
+cd my_game
+ForgeExten run              # runs ./packages
+```
+
+```
+my_game/packages/my_game/
+    package.lua    -- return { name = "my_game", version = "0.1.0", depends = {} }
+    init.lua       -- empty; the entry point
+```
+
+An empty game is valid: it logs that no scene is registered. Add content with the `forgeexten-content` skill.
+
+## Add a package or mod
+
+There is no command for this: create `packages/<name>/` with both files.
+
+```lua
+return { name = "big_doors", version = "0.1.0", depends = { "my_game" } }
+```
+
+- `name` equals the folder name. `version` is three numbers. `depends` lists package names, without version constraints.
+- Every folder in the packages directory is loaded, except names starting with `.`.
+- Dependencies load first, ties broken by name. A missing dependency or a cycle stops the boot.
+- List in `depends` every package whose components, entities or events you refer to, so that load order is guaranteed.
+- A package registers only names in its own namespace.
+
+## Change another package's entity
+
+```lua
+register.override.entity("my_game:door", {
+    components = { ["my_game:swing"] = { open = 135 } },
+})
+```
+
+The owner must be in `depends`. An override changes fields or adds components; it cannot remove them. Later packages win. Only entities can be overridden.
+
+## Several files
+
+`include("doors/wooden.lua")` runs a file of the same package, with a path relative to the package folder. Paths that leave the package are rejected, and nesting is limited to 16.
+
+Each package has its own Lua state: globals are not shared between packages. Only `math`, `string`, `table` and the base functions exist; there is no `require`, `io`, `os`, `load` or `dofile`.
+
+## Not available yet
+
+Models, textures, rendering, input and audio do not exist. A game today is a scripted scene that runs in the terminal. Do not create folders or formats for them.

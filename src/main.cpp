@@ -1,9 +1,12 @@
+#include "project/project.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
 
 #include <spdlog/spdlog.h>
 
+#include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <iterator>
 #include <optional>
 #include <string_view>
@@ -81,14 +84,9 @@ void play(runtime::Game &game, const content::Scene &scene) {
     }
 }
 
-} // namespace
-
-// usage: ForgeExten [--debug] [packages directory]
-int main(int argc, char **argv) {
-    // creates the default logger at boot, so that nothing does it in the loop
-    spdlog::set_pattern("[%^%l%$] %v");
+int run(int argc, char **argv) {
     const char *directory = "packages";
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 0; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--debug") {
             spdlog::set_level(spdlog::level::debug);
         } else {
@@ -104,10 +102,65 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (content.scenes.empty()) {
-        spdlog::error("boot failed: no scene is registered");
-        return 1;
+        spdlog::info("no scene is registered, nothing to run");
+        return 0;
     }
     const content::Scene scene = content.scenes.front();
     runtime::Game game(std::move(content), 16);
     play(game, scene);
+    return 0;
+}
+
+int new_game(const char *name) {
+    try {
+        const auto game = project::create_game(".", name);
+        spdlog::info("created {}", game.lexically_normal().string());
+    } catch (const std::exception &error) {
+        spdlog::error("{}", error.what());
+        return 1;
+    }
+    return 0;
+}
+
+int install_skills() {
+    const char *home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') {
+        spdlog::error("HOME is not set");
+        return 1;
+    }
+    const auto directory = std::filesystem::path(home) / ".claude" / "skills";
+    try {
+        project::install_skills(directory);
+    } catch (const std::exception &error) {
+        spdlog::error("{}", error.what());
+        return 1;
+    }
+    spdlog::info("skills installed in {}", directory.string());
+    return 0;
+}
+
+void log_usage() {
+    spdlog::info("usage: ForgeExten new <name>");
+    spdlog::info("       ForgeExten run [--debug] [packages directory]");
+    spdlog::info("       ForgeExten skills install");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    // creates the default logger at boot, so that nothing does it in the loop
+    spdlog::set_pattern("[%^%l%$] %v");
+    const std::string_view command = argc > 1 ? argv[1] : "";
+    if (command == "new" && argc == 3) {
+        return new_game(argv[2]);
+    }
+    if (command == "run") {
+        return run(argc - 2, argv + 2);
+    }
+    if (command == "skills" && argc == 3 &&
+        std::string_view(argv[2]) == "install") {
+        return install_skills();
+    }
+    log_usage();
+    return argc > 1 ? 1 : 0;
 }

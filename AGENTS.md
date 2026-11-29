@@ -71,6 +71,8 @@ Lua scripts are loaded at boot to register content and compose behaviors. During
 ### Data-oriented design
 
 - Game content (components, entities, systems and scenes) is described only in Lua. C++ provides the engine and generic behaviors, never game-specific code.
+- This repository holds no game. `ForgeExten new` creates one elsewhere; content used by tests goes in `tests/fixtures/` ([ADR 0009](docs/adr/0009-games-and-skills.md)).
+- The skills in `skills/` teach agents to make games and are built into the executable. Update them in the same change that alters the Lua API, the command line or the log messages they describe.
 - Adopt AK-style (SerenityOS / Ladybird) building blocks gradually, as they are needed. General building blocks (containers, assertions, utilities) go in the `AK` module: `include/AK/`, `src/AK/`, `tests/AK/`, namespace `AK`. `AK` uses only the standard library and itself. The folder and namespace are the one exception to the `snake_case` naming rule.
 - Leave room for optimizations, and implement one when a measurement asks for it.
 - Describe objects as entities, components and systems (ECS), and lay them out for data-oriented execution (DOD).
@@ -141,16 +143,17 @@ If the evidence contradicts the suggested option, say so. The user makes the fin
 
 ## Layout and commands
 
-The xmake project is at the repository root. Headers are in `include/<module>/`, implementations in `src/<module>/`, tests in `tests/<module>/`, with one `forgeexten::<module>` namespace each (the base library is `AK`) ([ADR 0007](docs/adr/0007-source-layout.md)); game packages in `packages/`, and decision records are in `docs/adr/`.
+The xmake project is at the repository root. Headers are in `include/<module>/`, implementations in `src/<module>/`, tests in `tests/<module>/`, with one `forgeexten::<module>` namespace each (the base library is `AK`) ([ADR 0007](docs/adr/0007-source-layout.md)); game development skills in `skills/<name>/SKILL.md`, and decision records are in `docs/adr/`.
 
 ```sh
 xmake f -m debug                    # configure
 xmake                               # build
-xmake run ForgeExten                # run
+xmake run ForgeExten run tests/fixtures/door/packages   # run the door demo
+xmake install -o ~/.local           # install the executable
 xmake test                          # build and run tests
 xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
 xmake f -c -m debug                 # disable them again
 find include src tests -name '*.[ch]pp' | xargs clang-format --dry-run -Werror
 ```
 
-Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)) and a door demo in the terminal. Vulkan-Hpp is not configured yet.
+Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)) and a door demo in the terminal. The executable creates games, runs them and installs the skills ([ADR 0009](docs/adr/0009-games-and-skills.md)). Vulkan-Hpp is not configured yet.
