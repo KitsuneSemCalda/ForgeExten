@@ -1,13 +1,15 @@
 #include <doctest/doctest.h>
 
-#include "world.hpp"
+#include "ecs/world.hpp"
 
 #include <vector>
 
+using namespace forgeexten;
+
 namespace {
-constexpr ComponentId a = 0;
-constexpr ComponentId b = 1;
-constexpr ComponentId tag = 2;
+constexpr ecs::ComponentId a = 0;
+constexpr ecs::ComponentId b = 1;
+constexpr ecs::ComponentId tag = 2;
 const std::size_t field_counts[] = {1, 2, 0};
 
 std::vector<float> one(float value) { return {value}; }
@@ -15,7 +17,7 @@ std::vector<float> two(float x, float y) { return {x, y}; }
 } // namespace
 
 TEST_CASE("erase keeps the other rows reachable") {
-    SparseSet set(2);
+    ecs::SparseSet set(2);
     set.reserve(8);
     set.insert(1, two(10, 11));
     set.insert(4, two(40, 41));
@@ -31,29 +33,30 @@ TEST_CASE("erase keeps the other rows reachable") {
 }
 
 TEST_CASE("a stale handle is rejected after its index is reused") {
-    World world(field_counts, 1);
-    const Entity first = world.create();
+    ecs::World world(field_counts, 1);
+    const ecs::Entity first = world.create();
     REQUIRE(world.add(first, a, one(1)));
     REQUIRE(world.destroy(first));
-    const Entity second = world.create();
+    const ecs::Entity second = world.create();
 
     CHECK(second.index == first.index);
     CHECK_FALSE(world.alive(first));
     CHECK_FALSE(world.has(first, a));
     CHECK_FALSE(world.has(second, a));
-    CHECK(world.destroy(first).error() == WorldError::dead_entity);
-    CHECK(world.add(first, a, one(2)).error() == WorldError::dead_entity);
-    CHECK(world.remove(first, a).error() == WorldError::dead_entity);
-    CHECK_FALSE(world.alive(Entity{}));
+    CHECK(world.destroy(first).error() == ecs::WorldError::dead_entity);
+    CHECK(world.add(first, a, one(2)).error() == ecs::WorldError::dead_entity);
+    CHECK(world.remove(first, a).error() == ecs::WorldError::dead_entity);
+    CHECK_FALSE(world.alive(ecs::Entity{}));
 }
 
 TEST_CASE("add and remove report misuse") {
-    World world(field_counts, 1);
-    const Entity entity = world.create();
-    CHECK(world.remove(entity, a).error() == WorldError::missing_component);
+    ecs::World world(field_counts, 1);
+    const ecs::Entity entity = world.create();
+    CHECK(world.remove(entity, a).error() ==
+          ecs::WorldError::missing_component);
     CHECK(world.add(entity, a, one(1)));
     CHECK(world.add(entity, a, one(2)).error() ==
-          WorldError::already_has_component);
+          ecs::WorldError::already_has_component);
     CHECK(world.value(entity, a, 0) == 1);
     CHECK(world.add(entity, tag, {}));
     CHECK(world.has(entity, tag));
@@ -62,8 +65,8 @@ TEST_CASE("add and remove report misuse") {
 }
 
 TEST_CASE("exceeding the capacity grows the world and keeps its content") {
-    World world(field_counts, 2);
-    std::vector<Entity> entities;
+    ecs::World world(field_counts, 2);
+    std::vector<ecs::Entity> entities;
     for (int i = 0; i < 5; ++i) {
         entities.push_back(world.create());
         REQUIRE(world.add(entities.back(), a, one(static_cast<float>(i))));
@@ -75,10 +78,10 @@ TEST_CASE("exceeding the capacity grows the world and keeps its content") {
 }
 
 TEST_CASE("each honours the required and the excluded components") {
-    World world(field_counts, 4);
-    const Entity only_a = world.create();
-    const Entity both = world.create();
-    const Entity tagged = world.create();
+    ecs::World world(field_counts, 4);
+    const ecs::Entity only_a = world.create();
+    const ecs::Entity both = world.create();
+    const ecs::Entity tagged = world.create();
     REQUIRE(world.add(only_a, a, one(1)));
     REQUIRE(world.add(both, a, one(2)));
     REQUIRE(world.add(both, b, two(3, 3)));
@@ -86,10 +89,10 @@ TEST_CASE("each honours the required and the excluded components") {
     REQUIRE(world.add(tagged, b, two(5, 5)));
     REQUIRE(world.add(tagged, tag, {}));
 
-    const ComponentId with[] = {a, b};
-    const ComponentId without[] = {tag};
-    std::vector<Entity> visited;
+    const ecs::ComponentId with[] = {a, b};
+    const ecs::ComponentId without[] = {tag};
+    std::vector<ecs::Entity> visited;
     world.each(with, without,
-               [&](Entity entity) { visited.push_back(entity); });
-    CHECK(visited == std::vector<Entity>{both});
+               [&](ecs::Entity entity) { visited.push_back(entity); });
+    CHECK(visited == std::vector<ecs::Entity>{both});
 }

@@ -1,12 +1,14 @@
 #pragma once
 
-#include "verify.hpp"
+#include "core/verify.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <utility>
 #include <vector>
+
+namespace forgeexten::core {
 
 enum class TreeError { duplicate_key };
 
@@ -188,3 +190,5 @@ template <class K, class V, class Compare = std::less<>> class RedBlackTree {
     std::uint32_t root_ = nil_;
     [[no_unique_address]] Compare compare_;
 };
+
+} // namespace forgeexten::core

@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
-#include "script.hpp"
+#include "script/script.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
+
+using namespace forgeexten;
 
 namespace {
 
@@ -35,7 +37,9 @@ struct Directory {
         write("packages/" + name + "/init.lua", init);
     }
 
-    Content load() const { return load_packages((root / "packages").string()); }
+    content::Content load() const {
+        return script::load_packages((root / "packages").string());
+    }
 
     std::string error() const {
         try {
@@ -64,7 +68,7 @@ TEST_CASE("packages load after their dependencies, ties by name") {
     directory.package("zlib", "register.component('zlib:c', {})");
     directory.package("beta", "register.component('beta:c', {})");
     directory.package("alpha", "register.component('alpha:c', {})", "'zlib'");
-    const Content content = directory.load();
+    const content::Content content = directory.load();
     REQUIRE(content.components.size() == 3);
     CHECK(content.components[0].name == "beta:c");
     CHECK(content.components[1].name == "zlib:c");
@@ -77,7 +81,7 @@ TEST_CASE("shared and repeated dependencies load once, in order") {
     directory.package("c", "register.component('c:c', {})", "'a'");
     directory.package("b", "register.component('b:c', {})", "'a'");
     directory.package("a", "register.component('a:c', {})");
-    const Content content = directory.load();
+    const content::Content content = directory.load();
     REQUIRE(content.components.size() == 4);
     CHECK(content.components[0].name == "a:c");
     CHECK(content.components[1].name == "b:c");
@@ -96,12 +100,12 @@ TEST_CASE("many definitions keep registration order and resolve by name") {
     }
     Directory directory;
     directory.package("p", init);
-    const Content content = directory.load();
+    const content::Content content = directory.load();
     REQUIRE(content.entities.size() == 100);
     CHECK(content.components.front().name == "p:c199");
     CHECK(content.components.back().name == "p:c100");
-    for (const EntityType &entity : content.entities) {
-        const ComponentType &component =
+    for (const content::EntityType &entity : content.entities) {
+        const content::ComponentType &component =
             content.components[entity.components.at(0).component];
         CHECK(component.name.substr(3) == entity.name.substr(3));
     }
@@ -114,8 +118,8 @@ TEST_CASE("a dependent package overrides fields and adds components") {
                       "register.override.entity('base:e', { components = { "
                       "['base:c'] = { m = 20 }, ['base:extra'] = {} } })",
                       "'base'");
-    const Content content = directory.load();
-    const EntityType &entity = content.entities.at(0);
+    const content::Content content = directory.load();
+    const content::EntityType &entity = content.entities.at(0);
     REQUIRE(entity.components.size() == 2);
     // fields are sorted by name: m, n
     CHECK(entity.components[0].values == std::vector<float>{20, 10});

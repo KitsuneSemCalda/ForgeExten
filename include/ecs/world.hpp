@@ -1,13 +1,15 @@
 #pragma once
 
-#include "entity.hpp"
-#include "sparse_set.hpp"
-#include "verify.hpp"
+#include "core/verify.hpp"
+#include "ecs/entity.hpp"
+#include "ecs/sparse_set.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <span>
 #include <vector>
+
+namespace forgeexten::ecs {
 
 using ComponentId = std::uint32_t;
 
@@ -104,3 +106,5 @@ class World {
     std::vector<SparseSet> sets_;
     int iterating_ = 0;
 };
+
+} // namespace forgeexten::ecs

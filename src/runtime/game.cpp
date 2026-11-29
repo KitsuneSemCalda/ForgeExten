@@ -1,31 +1,33 @@
-#include "game.hpp"
+#include "runtime/game.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
 #include <utility>
 
+namespace forgeexten::runtime {
+
 namespace {
 
-std::vector<std::size_t> field_counts(const Content &content) {
+std::vector<std::size_t> field_counts(const content::Content &content) {
     std::vector<std::size_t> counts;
-    for (const ComponentType &type : content.components) {
+    for (const content::ComponentType &type : content.components) {
         counts.push_back(type.fields.size());
     }
     return counts;
 }
 
-float &at(World &world, Entity entity, FieldRef ref) {
+float &at(ecs::World &world, ecs::Entity entity, content::FieldRef ref) {
     return world.value(entity, ref.component, ref.field);
 }
 
 } // namespace
 
-Game::Game(Content content, std::uint32_t capacity)
+Game::Game(content::Content content, std::uint32_t capacity)
     : content_(std::move(content)), world_(field_counts(content_), capacity) {
-    for (const ComponentType &type : content_.components) {
+    for (const content::ComponentType &type : content_.components) {
         std::vector<float> &values = defaults_.emplace_back();
-        for (const Field &field : type.fields) {
+        for (const content::Field &field : type.fields) {
             values.push_back(field.initial);
         }
     }
@@ -36,31 +38,35 @@ Game::Game(Content content, std::uint32_t capacity)
 void Game::reserve_buffers() {
     std::size_t swings = 0;
     std::size_t changes = 0;
-    for (const System &system : content_.systems) {
-        swings += std::holds_alternative<SwingBehavior>(system.behavior);
-        changes += std::holds_alternative<AddBehavior>(system.behavior) ||
-                   std::holds_alternative<RemoveBehavior>(system.behavior);
+    for (const content::System &system : content_.systems) {
+        swings +=
+            std::holds_alternative<content::SwingBehavior>(system.behavior);
+        changes +=
+            std::holds_alternative<content::AddBehavior>(system.behavior) ||
+            std::holds_alternative<content::RemoveBehavior>(system.behavior);
     }
     emitted_.reserve(swings * world_.capacity());
     changes_.reserve(changes * world_.capacity());
 }
 
-Entity Game::spawn(std::size_t type) {
+ecs::Entity Game::spawn(std::size_t type) {
     VERIFY(type < content_.entities.size());
-    const Entity entity = world_.create();
+    const ecs::Entity entity = world_.create();
     reserve_buffers(); // the world may have grown
-    for (const ComponentValues &entry : content_.entities[type].components) {
+    for (const content::ComponentValues &entry :
+         content_.entities[type].components) {
         VERIFY(world_.add(entity, entry.component, entry.values));
     }
     return entity;
 }
 
-void Game::run(const System &system, std::optional<Entity> target) {
+void Game::run(const content::System &system,
+               std::optional<ecs::Entity> target) {
     std::visit(
         [this, &system, target](const auto &behavior) {
             using Kind = std::decay_t<decltype(behavior)>;
-            const auto apply = [&](Entity entity) {
-                if constexpr (std::is_same_v<Kind, SwingBehavior>) {
+            const auto apply = [&](ecs::Entity entity) {
+                if constexpr (std::is_same_v<Kind, content::SwingBehavior>) {
                     float &moving = at(world_, entity, behavior.moving);
                     if (moving == 0.0f) {
                         return;
@@ -86,15 +92,17 @@ void Game::run(const System &system, std::optional<Entity> target) {
                     if (event) {
                         emitted_.push_back({entity, *event});
                     }
-                } else if constexpr (std::is_same_v<Kind, ToggleBehavior>) {
+                } else if constexpr (std::is_same_v<Kind,
+                                                    content::ToggleBehavior>) {
                     float &field = at(world_, entity, behavior.field);
                     field = field == 0.0f ? 1.0f : 0.0f;
                     if (behavior.activate) {
                         at(world_, entity, *behavior.activate) = 1.0f;
                     }
                 } else {
-                    changes_.push_back({entity, behavior.component,
-                                        std::is_same_v<Kind, AddBehavior>});
+                    changes_.push_back(
+                        {entity, behavior.component,
+                         std::is_same_v<Kind, content::AddBehavior>});
                 }
             };
             if (!target) {
@@ -119,8 +127,8 @@ void Game::apply_changes() {
     changes_.clear();
 }
 
-void Game::send(EventId event, std::optional<Entity> target) {
-    for (const System &system : content_.systems) {
+void Game::send(content::EventId event, std::optional<ecs::Entity> target) {
+    for (const content::System &system : content_.systems) {
         if (system.on == event) {
             run(system, target);
         }
@@ -130,10 +138,12 @@ void Game::send(EventId event, std::optional<Entity> target) {
 
 void Game::tick() {
     emitted_.clear();
-    for (const System &system : content_.systems) {
+    for (const content::System &system : content_.systems) {
         if (!system.on) {
             run(system, std::nullopt);
         }
     }
     apply_changes();
 }
+
+} // namespace forgeexten::runtime

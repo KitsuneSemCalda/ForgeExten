@@ -4,6 +4,8 @@
 #include <span>
 #include <vector>
 
+namespace forgeexten::ecs {
+
 // One component type, defined at runtime: a column of floats per field, packed
 // densely and found by entity index. A boolean field holds 0 or 1.
 // Order is not stable: erase moves the last row into the hole.
@@ -45,3 +47,5 @@ class SparseSet {
     std::vector<std::uint32_t> owners_;
     std::vector<std::vector<float>> columns_;
 };
+
+} // namespace forgeexten::ecs

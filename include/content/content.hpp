@@ -1,6 +1,6 @@
 #pragma once
 
-#include "world.hpp"
+#include "ecs/world.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -8,6 +8,8 @@
 #include <string_view>
 #include <variant>
 #include <vector>
+
+namespace forgeexten::content {
 
 // What scripts register, resident in C++ memory. Holds no Lua values.
 
@@ -27,7 +29,7 @@ struct ComponentType {
 };
 
 struct FieldRef {
-    ComponentId component;
+    ecs::ComponentId component;
     std::uint32_t field;
 };
 
@@ -48,10 +50,10 @@ struct ToggleBehavior {
 
 // Applied after all systems of the tick or event have run.
 struct AddBehavior {
-    ComponentId component;
+    ecs::ComponentId component;
 };
 struct RemoveBehavior {
-    ComponentId component;
+    ecs::ComponentId component;
 };
 
 using Behavior =
@@ -60,12 +62,12 @@ using Behavior =
 struct System {
     std::string name;
     std::optional<EventId> on; // without it the system runs every tick
-    std::vector<ComponentId> with, without;
+    std::vector<ecs::ComponentId> with, without;
     Behavior behavior;
 };
 
 struct ComponentValues {
-    ComponentId component;
+    ecs::ComponentId component;
     std::vector<float> values;
 };
 
@@ -93,7 +95,7 @@ struct Scene {
 };
 
 struct Content {
-    std::vector<ComponentType> components; // indexed by ComponentId
+    std::vector<ComponentType> components; // indexed by ecs::ComponentId
     std::vector<std::string> events;       // indexed by EventId
     std::vector<EntityType> entities;
     std::vector<System> systems; // in registration order, which is run order
@@ -111,3 +113,5 @@ std::optional<std::uint32_t> find_named(const std::vector<T> &items,
     }
     return std::nullopt;
 }
+
+} // namespace forgeexten::content

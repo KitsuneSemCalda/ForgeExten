@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+namespace forgeexten::ecs {
+
 // The generation tells a live entity apart from an older one that used the
 // same index. A default-constructed Entity is never alive.
 struct Entity {
@@ -10,3 +12,5 @@ struct Entity {
 
     bool operator==(const Entity &) const = default;
 };
+
+} // namespace forgeexten::ecs

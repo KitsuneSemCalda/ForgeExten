@@ -1,0 +1,73 @@
+#pragma once
+
+// Turns register.* calls into content.
+
+#include "content/content.hpp"
+#include "core/red_black_tree.hpp"
+#include "script/detail/behaviors.hpp"
+#include "script/detail/values.hpp"
+
+#include <optional>
+
+namespace forgeexten::script {
+
+struct Package;
+
+using Aliases = std::map<std::string, ecs::ComponentId, std::less<>>;
+
+// Registered name -> position in the matching Content vector, which keeps the
+// registration order.
+using NameIndex = core::RedBlackTree<std::string, std::uint32_t>;
+
+class Loader {
+  public:
+    content::Content content;
+    const Package *package = nullptr; // the one being loaded, if any
+
+    void component(const sol::object &name_value, const sol::object &fields);
+
+    void entity(const sol::object &name_value, const sol::object &definition);
+
+    // Changes fields of, or adds components to, an entity of a dependency.
+    void override_entity(const sol::object &name_value,
+                         const sol::object &definition);
+
+    void system(const sol::object &name_value, const sol::object &definition);
+
+    void scene(const sol::object &name_value, const sol::object &definition);
+
+    // Checks that need every registration to be in.
+    void finish() const;
+
+  private:
+    NameIndex components_, entities_, systems_, scenes_, events_;
+
+    template <class T>
+    static void append(NameIndex &index, std::vector<T> &items, T item) {
+        const auto position = static_cast<std::uint32_t>(items.size());
+        VERIFY(index.insert(item.name, position)); // new_name() checked it
+        items.push_back(std::move(item));
+    }
+
+    std::string new_name(NameIndex &existing, const sol::object &value,
+                         const std::string &what) const;
+
+    void apply_components(content::EntityType &type,
+                          const sol::object &definition,
+                          const std::string &name);
+
+    ecs::ComponentId component_id(const std::string &name,
+                                  const std::string &what);
+
+    content::EventId event_id(const std::string &name);
+
+    content::FieldRef field_ref(const BehaviorCall &call,
+                                const std::string &argument,
+                                content::FieldType type, const Aliases &aliases,
+                                const std::string &what) const;
+
+    content::Behavior resolve(const BehaviorCall &call, const Aliases &aliases,
+                              const std::string &what);
+};
+
+} // namespace forgeexten::script

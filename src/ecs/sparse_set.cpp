@@ -1,8 +1,10 @@
-#include "sparse_set.hpp"
+#include "ecs/sparse_set.hpp"
 
-#include "verify.hpp"
+#include "core/verify.hpp"
 
 #include <utility>
+
+namespace forgeexten::ecs {
 
 void SparseSet::reserve(std::uint32_t capacity) {
     VERIFY(capacity >= sparse_.size());
@@ -54,3 +56,5 @@ float &SparseSet::value(std::uint32_t entity, std::size_t field) {
     VERIFY(field < columns_.size());
     return columns_[field][sparse_[entity]];
 }
+
+} // namespace forgeexten::ecs

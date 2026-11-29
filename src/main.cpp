@@ -1,5 +1,5 @@
-#include "game.hpp"
-#include "script.hpp"
+#include "runtime/game.hpp"
+#include "script/script.hpp"
 
 #include <exception>
 #include <iostream>
@@ -7,16 +7,18 @@
 #include <utility>
 #include <vector>
 
+using namespace forgeexten;
+
 namespace {
 
-void print_state(Game &game, Entity entity) {
-    const Content &content = game.content();
+void print_state(runtime::Game &game, ecs::Entity entity) {
+    const content::Content &content = game.content();
     std::cout << "    entity " << entity.index << ':';
-    for (ComponentId id = 0; id < content.components.size(); ++id) {
+    for (ecs::ComponentId id = 0; id < content.components.size(); ++id) {
         if (!game.world().has(entity, id)) {
             continue;
         }
-        const ComponentType &type = content.components[id];
+        const content::ComponentType &type = content.components[id];
         std::cout << ' ' << type.name << " {";
         for (std::size_t i = 0; i < type.fields.size(); ++i) {
             std::cout << ' ' << type.fields[i].name << '='
@@ -27,17 +29,17 @@ void print_state(Game &game, Entity entity) {
     std::cout << '\n';
 }
 
-void play(Game &game, const Scene &scene) {
-    std::vector<Entity> entities;
-    for (const SceneEntity &entry : scene.entities) {
+void play(runtime::Game &game, const content::Scene &scene) {
+    std::vector<ecs::Entity> entities;
+    for (const content::SceneEntity &entry : scene.entities) {
         entities.push_back(game.spawn(entry.type));
     }
     for (std::uint32_t tick = 0; tick < scene.ticks; ++tick) {
-        for (const SceneEvent &event : scene.events) {
+        for (const content::SceneEvent &event : scene.events) {
             if (event.tick != tick) {
                 continue;
             }
-            std::optional<Entity> target;
+            std::optional<ecs::Entity> target;
             if (event.target) {
                 target = entities[*event.target];
             }
@@ -47,12 +49,12 @@ void play(Game &game, const Scene &scene) {
                                        : "all")
                       << '\n';
             game.send(event.event, target);
-            for (const Entity entity : entities) {
+            for (const ecs::Entity entity : entities) {
                 print_state(game, entity);
             }
         }
         game.tick();
-        for (const EmittedEvent &event : game.emitted()) {
+        for (const runtime::EmittedEvent &event : game.emitted()) {
             std::cout << "tick " << tick << ": emitted "
                       << game.content().events[event.event] << '\n';
             print_state(game, event.entity);
@@ -63,9 +65,9 @@ void play(Game &game, const Scene &scene) {
 } // namespace
 
 int main(int argc, char **argv) {
-    Content content;
+    content::Content content;
     try {
-        content = load_packages(argc > 1 ? argv[1] : "packages");
+        content = script::load_packages(argc > 1 ? argv[1] : "packages");
     } catch (const std::exception &error) {
         std::cerr << "boot failed: " << error.what() << '\n';
         return 1;
@@ -74,7 +76,7 @@ int main(int argc, char **argv) {
         std::cerr << "boot failed: no scene is registered\n";
         return 1;
     }
-    const Scene scene = content.scenes.front();
-    Game game(std::move(content), 16);
+    const content::Scene scene = content.scenes.front();
+    runtime::Game game(std::move(content), 16);
     play(game, scene);
 }

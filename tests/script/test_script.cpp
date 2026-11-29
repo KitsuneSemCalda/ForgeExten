@@ -1,9 +1,11 @@
 #include <doctest/doctest.h>
 
-#include "script.hpp"
+#include "script/script.hpp"
 
 #include <stdexcept>
 #include <string>
+
+using namespace forgeexten;
 
 namespace {
 
@@ -30,7 +32,7 @@ std::string scene(const std::string &body) {
 
 std::string error_of(const std::string &script) {
     try {
-        load_script(header + script);
+        script::load_script(header + script);
     } catch (const std::exception &error) {
         return error.what();
     }
@@ -40,7 +42,7 @@ std::string error_of(const std::string &script) {
 } // namespace
 
 TEST_CASE("registrations are copied into C++ values") {
-    const Content content = load_script(
+    const content::Content content = script::load_script(
         header + entity("['t:c'] = { n = 5, b = true }, ['t:tag'] = {}") +
         system_script("with = { c = 't:c' }, without = { 't:tag' }, run = " +
                       swing) +
@@ -54,7 +56,7 @@ TEST_CASE("registrations are copied into C++ values") {
     CHECK(content.components[0].fields[1].initial == 1.0f);
     CHECK(content.entities[0].components[0].values ==
           std::vector<float>{1.0f, 5.0f});
-    CHECK(content.systems[0].without == std::vector<ComponentId>{1});
+    CHECK(content.systems[0].without == std::vector<ecs::ComponentId>{1});
     CHECK(content.scenes[0].entities.size() == 2);
     CHECK(content.scenes[0].events[0].target == 1u);
     CHECK_FALSE(content.scenes[0].events[1].target.has_value());
@@ -125,7 +127,7 @@ TEST_CASE("invalid registrations stop the boot with a message") {
 }
 
 TEST_CASE("fields cannot be supplied through a metatable") {
-    const Content content = load_script(
+    const content::Content content = script::load_script(
         header +
         entity("['t:c'] = setmetatable({}, { __index = { n = 45 } })"));
     CHECK(content.entities[0].components[0].values[1] == 1.0f);

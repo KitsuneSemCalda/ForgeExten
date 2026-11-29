@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
-#include "game.hpp"
-#include "script.hpp"
+#include "runtime/game.hpp"
+#include "script/script.hpp"
 
 #include <cstdlib>
 #include <new>
 #include <vector>
+
+using namespace forgeexten;
 
 namespace {
 long allocations = 0;
@@ -26,13 +28,13 @@ namespace {
 
 // The shipped door, driven through the names its script registers.
 struct Door {
-    Game game;
-    ComponentId rotation, swing, lock;
-    EventId interact, lock_event, unlock, opened, closed;
-    Entity entity;
+    runtime::Game game;
+    ecs::ComponentId rotation, swing, lock;
+    content::EventId interact, lock_event, unlock, opened, closed;
+    ecs::Entity entity;
 
     explicit Door(std::uint32_t capacity = 4)
-        : game(load_packages("packages"), capacity) {
+        : game(script::load_packages("packages"), capacity) {
         rotation = component("base:rotation");
         swing = component("base:swing");
         lock = component("base:lock");
@@ -44,12 +46,12 @@ struct Door {
         entity = game.spawn(0);
     }
 
-    ComponentId component(const char *name) {
+    ecs::ComponentId component(const char *name) {
         return find_named(game.content().components, name).value();
     }
 
-    EventId event(const std::string &name) {
-        for (EventId i = 0; i < game.content().events.size(); ++i) {
+    content::EventId event(const std::string &name) {
+        for (content::EventId i = 0; i < game.content().events.size(); ++i) {
             if (game.content().events[i] == name) {
                 return i;
             }
@@ -123,24 +125,25 @@ TEST_CASE("a lock stops the movement and unlocking resumes it") {
 }
 
 TEST_CASE("events leave entities without the required components alone") {
-    Game game(load_script(R"(
+    runtime::Game game(script::load_script(R"(
         register.component("t:flag", { on = false })
         register.component("t:other", {})
         register.entity("t:thing", { components = { ["t:other"] = {} } })
         register.system("t:flip", { on = "t:go", with = { f = "t:flag" },
             run = behavior.toggle { field = "f.on" } })
     )"),
-              1);
-    const Entity thing = game.spawn(0);
+                       1);
+    const ecs::Entity thing = game.spawn(0);
     game.send(0);
     CHECK_FALSE(game.world().has(thing, 0));
 }
 
 TEST_CASE("a targeted event reaches only its target") {
     Door door;
-    const Entity other = door.game.spawn(0);
-    const auto moving = [&](Entity entity) {
-        const ComponentType &type = door.game.content().components[door.swing];
+    const ecs::Entity other = door.game.spawn(0);
+    const auto moving = [&](ecs::Entity entity) {
+        const content::ComponentType &type =
+            door.game.content().components[door.swing];
         const std::size_t field = find_named(type.fields, "moving").value();
         return door.game.world().value(entity, door.swing, field) != 0.0f;
     };
@@ -156,7 +159,7 @@ TEST_CASE("a targeted event reaches only its target") {
     CHECK_FALSE(moving(door.entity));
 
     REQUIRE(door.game.world().destroy(other));
-    const Entity reused = door.game.spawn(0);
+    const ecs::Entity reused = door.game.spawn(0);
     door.game.send(door.interact, other); // stale handle
     CHECK_FALSE(moving(reused));
 }
@@ -172,10 +175,11 @@ TEST_CASE("systems run in registration order") {
     const char *remove = R"(register.system("t:remove", { on = "t:go",
         with = { f = "t:flag" }, run = behavior.remove("t:mark") }))";
     for (const bool add_first : {true, false}) {
-        Game game(load_script(std::string(header) + (add_first ? add : remove) +
-                              (add_first ? remove : add)),
-                  1);
-        const Entity thing = game.spawn(0);
+        runtime::Game game(script::load_script(std::string(header) +
+                                               (add_first ? add : remove) +
+                                               (add_first ? remove : add)),
+                           1);
+        const ecs::Entity thing = game.spawn(0);
         game.send(0);
         CHECK(game.world().has(thing, 1) == !add_first);
     }
@@ -183,7 +187,7 @@ TEST_CASE("systems run in registration order") {
 
 TEST_CASE("ticks and events do not allocate, even after growth") {
     Door door(2);
-    std::vector<Entity> others;
+    std::vector<ecs::Entity> others;
     for (int i = 0; i < 4; ++i) {
         others.push_back(door.game.spawn(0));
     }
@@ -199,7 +203,7 @@ TEST_CASE("ticks and events do not allocate, even after growth") {
     door.game.send(door.unlock);
     door.game.send(door.lock_event, door.entity);
     door.game.send(door.unlock, door.entity);
-    for (const Entity entity : others) {
+    for (const ecs::Entity entity : others) {
         door.game.world().destroy(entity).value();
     }
     for (int i = 0; i < 4; ++i) {

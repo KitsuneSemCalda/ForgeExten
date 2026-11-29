@@ -21,7 +21,7 @@ end
 
 target("ForgeExten")
     set_kind("binary")
-    add_files("src/*.cpp")
+    add_files("src/**.cpp")
     add_includedirs("include")
     add_packages("lua", "sol2")
     -- packages/ is looked up relative to the repository root
@@ -30,7 +30,7 @@ target("ForgeExten")
 target("tests")
     set_kind("binary")
     set_default(false)
-    add_files("tests/*.cpp", "src/*.cpp|main.cpp")
+    add_files("tests/**.cpp", "src/**.cpp|main.cpp")
     add_includedirs("include")
     add_packages("lua", "sol2", "doctest")
     set_rundir("$(projectdir)")

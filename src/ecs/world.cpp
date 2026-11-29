@@ -1,6 +1,8 @@
-#include "world.hpp"
+#include "ecs/world.hpp"
 
 #include <cstdio>
+
+namespace forgeexten::ecs {
 
 World::World(std::span<const std::size_t> field_counts,
              std::uint32_t capacity) {
@@ -80,3 +82,5 @@ void World::reserve(std::uint32_t new_capacity) {
         target.reserve(new_capacity);
     }
 }
+
+} // namespace forgeexten::ecs
