@@ -1,0 +1,206 @@
+-- A few villages and what happens between them. Each rule is small:
+--   a granary fills while the village farms and empties while it feasts;
+--   a hungry village marches on a neighbour it has no truce with;
+--   an army on the road leaves its walls empty;
+--   a repelled raid ends in a truce, a successful one in a grudge.
+-- The scene sends no event: the history comes out of these.
+
+-- Each village differs only in how fast it farms and eats.
+local villages = {
+    { name = "red", farm = 0.17, eat = 0.23 },
+    { name = "green", farm = 0.31, eat = 0.13 },
+    { name = "blue", farm = 0.23, eat = 0.19 },
+}
+
+register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2 })
+register.component("base:clock", { now = 0, zero = 0, full = 1, rate = 1, at_once = 1000000 })
+register.component("base:road", { done = 0, there = 1, back = 0, pace = 0.7 })
+
+local store = { store = "base:store" }
+local clock = { clock = "base:clock" }
+
+local function event(name)
+    return "base:" .. name
+end
+
+local rewind = behavior.move { value = "clock.now", to = "clock.zero", speed = "clock.at_once" }
+local wait = behavior.move { value = "clock.now", to = "clock.full", speed = "clock.rate" }
+-- already there, so the state is left on the next tick
+local pass = behavior.move { value = "clock.now", to = "clock.now", speed = "clock.rate" }
+
+-- Adds to `states` a state that lasts one clock and then goes to `after`. It
+-- is entered through `name`, which winds the clock back.
+local function timed(states, name, after, emit, on)
+    states[name] = { emit = emit, on = on, run = rewind, done = name .. "_waiting" }
+    states[name .. "_waiting"] = { on = on, run = wait, done = after }
+end
+
+local function others(village)
+    local result = {}
+    for _, other in ipairs(villages) do
+        if other.name ~= village.name then
+            result[#result + 1] = other.name
+        end
+    end
+    return result
+end
+
+local function rule(name, on, send, to)
+    register.rule(event(name), { on = event(on), send = event(send), to = event(to) })
+end
+
+for _, village in ipairs(villages) do
+    local v = village.name
+
+    -- economy
+    local lean = {
+        [event(v .. "_gets_loot")] = "rich",
+    }
+    register.machine(event(v .. "_economy"), {
+        with = store,
+        initial = "farming",
+        states = {
+            farming = {
+                run = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" },
+                done = "rich",
+                on = lean,
+            },
+            rich = {
+                emit = event(v .. "_surplus"),
+                run = behavior.move { value = "store.food", to = "store.empty", speed = "store.eat" },
+                done = "hungry",
+                on = { [event(v .. "_is_looted")] = "burning" },
+            },
+            hungry = {
+                emit = event(v .. "_hungry"),
+                run = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" },
+                done = "rich",
+                on = lean,
+            },
+            burning = {
+                run = behavior.move { value = "store.food", to = "store.empty", speed = "store.spoil" },
+                done = "hungry",
+            },
+        },
+    })
+
+    -- army: one march at a time
+    local orders = {}
+    local army = { home = { on = orders }, returned = { emit = event(v .. "_army_home"), on = orders } }
+    for _, w in ipairs(others(village)) do
+        orders[event(v .. "_march_on_" .. w)] = "marching_on_" .. w
+        army["marching_on_" .. w] = {
+            emit = event(v .. "_army_left"),
+            run = behavior.move { value = "road.done", to = "road.there", speed = "road.pace" },
+            done = "striking_" .. w,
+        }
+        army["striking_" .. w] = {
+            emit = event(v .. "_attacks_" .. w),
+            run = behavior.move { value = "road.done", to = "road.back", speed = "road.pace" },
+            done = "returned",
+        }
+    end
+    register.machine(event(v .. "_army"), { with = { road = "base:road" }, initial = "home", states = army })
+
+    -- walls: they hold only while the army is home
+    local guarded = { [event(v .. "_army_left")] = "unguarded" }
+    local unguarded = { [event(v .. "_army_home")] = "guarded" }
+    local walls = { guarded = { on = guarded }, unguarded = { on = unguarded } }
+    for _, w in ipairs(others(village)) do
+        guarded[event(w .. "_attacks_" .. v)] = "repelling_" .. w
+        unguarded[event(w .. "_attacks_" .. v)] = "falling_to_" .. w
+        walls["repelling_" .. w] = { emit = event(v .. "_repels_" .. w), run = pass, done = "guarded" }
+        walls["falling_to_" .. w] = { emit = event(w .. "_loots_" .. v), run = pass, done = "unguarded" }
+    end
+    register.machine(event(v .. "_walls"), { with = clock, initial = "guarded", states = walls })
+
+    register.entity(event(v .. "_granary"), {
+        components = { ["base:store"] = { farm = village.farm, eat = village.eat } },
+        machine = event(v .. "_economy"),
+    })
+    register.entity(event(v .. "_soldiers"), {
+        components = { ["base:road"] = {} },
+        machine = event(v .. "_army"),
+    })
+    register.entity(event(v .. "_gate"), {
+        components = { ["base:clock"] = {} },
+        machine = event(v .. "_walls"),
+    })
+end
+
+-- diplomacy: one entity for each pair of villages remembers how they stand
+local pairs_of_villages = {}
+for i = 1, #villages do
+    for j = i + 1, #villages do
+        pairs_of_villages[#pairs_of_villages + 1] = { villages[i].name, villages[j].name }
+    end
+end
+
+for _, pair in ipairs(pairs_of_villages) do
+    local a, b = pair[1], pair[2]
+    local id = a .. "_" .. b
+    local states = {
+        neutral = {
+            on = { [event(a .. "_hungry")] = a .. "_raids", [event(b .. "_hungry")] = b .. "_raids" },
+        },
+    }
+    for _, side in ipairs({ { a, b }, { b, a } }) do
+        local from, to = side[1], side[2]
+        -- a raid that never arrives (the army was busy) is forgotten
+        timed(states, from .. "_raids", "neutral", event(from .. "_march_on_" .. to), {
+            [event(to .. "_repels_" .. from)] = "truce",
+            [event(from .. "_loots_" .. to)] = to .. "_grudge",
+        })
+        -- the robbed side answers as soon as it can use the loot back
+        timed(states, from .. "_grudge", "neutral", event(from .. "_swears_revenge_on_" .. to), {
+            [event(from .. "_surplus")] = from .. "_raids",
+            [event(from .. "_hungry")] = from .. "_raids",
+        })
+    end
+    timed(states, "truce", "neutral", event(id .. "_truce"))
+    register.machine(event(id .. "_relation"), { with = clock, initial = "neutral", states = states })
+    register.entity(event(id .. "_envoys"), {
+        components = { ["base:clock"] = { rate = 0.12 } },
+        machine = event(id .. "_relation"),
+    })
+end
+
+-- the world: who hears what
+for _, village in ipairs(villages) do
+    local v = village.name
+    rule(v .. "_left_walls", v .. "_army_left", v .. "_army_left", v .. "_gate")
+    rule(v .. "_back_at_walls", v .. "_army_home", v .. "_army_home", v .. "_gate")
+    for _, w in ipairs(others(village)) do
+        local attack = v .. "_attacks_" .. w
+        rule(attack .. "_at_the_gate", attack, attack, w .. "_gate")
+        rule(v .. "_loot_from_" .. w, v .. "_loots_" .. w, v .. "_gets_loot", v .. "_granary")
+        rule(w .. "_loses_to_" .. v, v .. "_loots_" .. w, w .. "_is_looted", w .. "_granary")
+    end
+end
+
+for _, pair in ipairs(pairs_of_villages) do
+    local envoys = pair[1] .. "_" .. pair[2] .. "_envoys"
+    for _, side in ipairs({ { pair[1], pair[2] }, { pair[2], pair[1] } }) do
+        local from, to = side[1], side[2]
+        local id = from .. "_" .. to
+        rule(id .. "_news_hunger", from .. "_hungry", from .. "_hungry", envoys)
+        rule(id .. "_news_surplus", from .. "_surplus", from .. "_surplus", envoys)
+        rule(id .. "_march", from .. "_march_on_" .. to, from .. "_march_on_" .. to, from .. "_soldiers")
+        rule(id .. "_news_repelled", to .. "_repels_" .. from, to .. "_repels_" .. from, envoys)
+        rule(id .. "_news_looted", from .. "_loots_" .. to, from .. "_loots_" .. to, envoys)
+    end
+end
+
+local entities = {}
+local function place(name)
+    entities[#entities + 1] = { name = name, type = event(name) }
+end
+for _, village in ipairs(villages) do
+    place(village.name .. "_granary")
+    place(village.name .. "_soldiers")
+    place(village.name .. "_gate")
+end
+for _, pair in ipairs(pairs_of_villages) do
+    place(pair[1] .. "_" .. pair[2] .. "_envoys")
+end
+register.scene("base:realm", { ticks = 7200, entities = entities }) -- two minutes
