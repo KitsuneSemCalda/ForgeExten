@@ -124,6 +124,7 @@ If the evidence contradicts the suggested option, say so. The user makes the fin
 
 - Make small, clear changes directly.
 - Before changing a public API, the architecture, a dependency or a file format, present a plan and wait for approval.
+- Ask for decisions as questions with concrete options (the `AskUserQuestion` tool, where available): show code examples when comparing formats or APIs, and put the recommended option first. This covers the choices that need approval and the choice of what to do next.
 
 ### Conduct
 
