@@ -168,6 +168,22 @@ std::optional<std::string_view> Game::state(ecs::Entity entity) {
     return std::nullopt;
 }
 
+void Game::snapshot(std::vector<EntityView> &out) {
+    out.clear();
+    for (std::size_t type = 0; type < content_.entities.size(); ++type) {
+        const ecs::ComponentId required[] = {type_component(type)};
+        const auto machine = content_.entities[type].machine;
+        world_.each(required, {}, [&](ecs::Entity entity) {
+            std::uint32_t state = 0;
+            if (machine && world_.has(entity, state_component(*machine))) {
+                state = static_cast<std::uint32_t>(
+                    world_.value(entity, state_component(*machine), 0));
+            }
+            out.push_back({entity, static_cast<std::uint32_t>(type), state});
+        });
+    }
+}
+
 void Game::queue(content::EventId event) {
     if (queued_[event] == 0) {
         queued_[event] = 1;

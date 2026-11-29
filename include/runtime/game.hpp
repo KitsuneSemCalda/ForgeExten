@@ -26,6 +26,13 @@ struct SentEvent {
     content::EventId event;
 };
 
+// What something that shows the world needs to know about an entity.
+struct EntityView {
+    ecs::Entity entity;
+    std::uint32_t type;  // index into content().entities
+    std::uint32_t state; // of its machine; 0 without one
+};
+
 struct EmittedEvent {
     ecs::Entity entity;
     content::EventId event;
@@ -63,6 +70,10 @@ class Game {
 
     // The name of the entity's current state, if it has a machine.
     std::optional<std::string_view> state(ecs::Entity entity);
+
+    // Replaces `out` with every entity. Allocates only if `out` lacks room for
+    // world().capacity() entities.
+    void snapshot(std::vector<EntityView> &out);
 
     // What happened during the last tick.
     const std::vector<SentEvent> &sent() const { return sent_; } // by scenes

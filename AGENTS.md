@@ -45,7 +45,7 @@ These change the remote repository or consult external services. Route to them o
 
 ForgeExten is a modular engine for creating and running 3D games of any genre. Visual content (models and textures) is registered separately from logic (rules and behaviors), in game packages and mods. No visual editor is planned.
 
-The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Package order uses the engine's red-black tree ([ADR 0006](docs/adr/0006-package-order.md)). Entities are state machines and the world answers their events with rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)). The world has no end: the tick is only its step counter, and rules spawn entities and add scenes ([ADR 0011](docs/adr/0011-endless-world.md)). Model and texture formats are not defined yet: do not treat them as decided.
+The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Package order uses the engine's red-black tree ([ADR 0006](docs/adr/0006-package-order.md)). Entities are state machines and the world answers their events with rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)). The world has no end: the tick is only its step counter, and rules spawn entities and add scenes ([ADR 0011](docs/adr/0011-endless-world.md)). Rendering is Vulkan-Hpp and SDL3 ([ADR 0012](docs/adr/0012-rendering.md)). Model and texture formats are not defined yet: do not treat them as decided.
 
 ## Tech stack
 
@@ -154,9 +154,11 @@ xmake run ForgeExten run tests/fixtures/realm/packages   # villages at war and p
 xmake run ForgeExten run --ticks 600 tests/fixtures/door/packages  # 600 ticks at once
 xmake install -o ~/.local           # install the executable
 xmake test                          # build and run tests
-xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
+xmake f -c -m debug --sanitize=y -y # enable ASan and UBSan, then run xmake test
+                                    # without -y, missing packages make it fail
+                                    # and xmake test runs the previous build
 xmake f -c -m debug                 # disable them again
 find include src tests -name '*.[ch]pp' | xargs clang-format --dry-run -Werror
 ```
 
-Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)), entity state machines with world rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)) and a door demo in the terminal. There is no input. The executable creates games, runs them and installs the skills ([ADR 0009](docs/adr/0009-games-and-skills.md)). Vulkan-Hpp is not configured yet.
+Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)), entity state machines with world rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)) and a door demo in the terminal. There is no input. The executable creates games, runs them and installs the skills ([ADR 0009](docs/adr/0009-games-and-skills.md)). `run --window` draws the entities as cubes with Vulkan-Hpp. Building needs `glslc` or `glslangValidator`, and the tests need a Vulkan 1.3 driver.

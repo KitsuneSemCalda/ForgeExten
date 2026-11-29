@@ -54,4 +54,4 @@ Each package has its own Lua state: globals are not shared between packages. Onl
 
 ## Not available yet
 
-Models, textures, rendering, input and audio do not exist. A game today is a world of scripted scenes that runs in the terminal. Do not create folders or formats for them.
+Models, textures, input and audio do not exist. A game today is a world of scripted scenes that logs to the terminal. `ForgeExten run --window` also draws every entity as a cube, colored by type and shaded by state; Lua cannot change how it looks. Do not create folders or formats for any of these.

@@ -1,9 +1,11 @@
 #include "project/project.hpp"
+#include "render/renderer.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
@@ -93,27 +95,87 @@ void log_tick(runtime::Game &game, std::uint64_t tick) {
     }
 }
 
-// Runs until interrupted, in real time. With `ticks`, runs that many at once.
-void play(runtime::Game &game, std::optional<std::uint64_t> ticks) {
+// A window showing the world. Built at boot, so it may throw.
+class Display {
+  public:
+    Display(runtime::Game &game, bool validate)
+        : window_("ForgeExten", {1280, 720}),
+          renderer_(window_, game.world().capacity(), validate) {
+        reserve(game.world().capacity());
+    }
+
+    // False when the window was closed or can no longer be drawn.
+    bool show(runtime::Game &game) {
+        if (!window_.poll()) {
+            return false;
+        }
+        const std::uint32_t capacity = game.world().capacity();
+        reserve(capacity); // does nothing unless the world has grown
+        game.snapshot(views_);
+        // the grid only widens, when entities reach an index never used
+        for (const runtime::EntityView &view : views_) {
+            cells_ = std::max(cells_, view.entity.index + 1);
+        }
+        const std::uint32_t columns = render::grid_columns(cells_);
+        render::layout(game.content(), views_, columns, cubes_);
+        const render::Size size = renderer_.size();
+        const float aspect = size.height == 0
+                                 ? 1.0f
+                                 : static_cast<float>(size.width) /
+                                       static_cast<float>(size.height);
+        if (!renderer_.draw(cubes_, render::view_projection(columns, aspect))) {
+            spdlog::error("rendering failed");
+            failed_ = true;
+            return false;
+        }
+        return true;
+    }
+
+    bool failed() const { return failed_; }
+
+  private:
+    void reserve(std::uint32_t capacity) {
+        views_.reserve(capacity);
+        cubes_.reserve(capacity);
+    }
+
+    render::Window window_;
+    render::Renderer renderer_;
+    std::vector<runtime::EntityView> views_;
+    std::vector<render::Cube> cubes_;
+    std::uint32_t cells_ = 1;
+    bool failed_ = false;
+};
+
+// Runs until interrupted, in real time. With `ticks`, runs that many: at once,
+// unless a window shows them.
+void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
+          Display *display) {
     auto due = std::chrono::steady_clock::now();
     while (!ticks || game.now() < *ticks) {
-        if (!ticks) {
+        if (!ticks || display != nullptr) {
             std::this_thread::sleep_until(due);
             due = runtime::next_step(due, std::chrono::steady_clock::now());
         }
         const std::uint64_t tick = game.now();
         game.tick();
         log_tick(game, tick);
+        if (display != nullptr && !display->show(game)) {
+            return;
+        }
     }
 }
 
 int run(int argc, char **argv) {
     const char *directory = "packages";
     std::optional<std::uint64_t> ticks;
+    bool window = false;
     for (int i = 0; i < argc; ++i) {
         const std::string_view argument = argv[i];
         if (argument == "--debug") {
             spdlog::set_level(spdlog::level::debug);
+        } else if (argument == "--window") {
+            window = true;
         } else if (argument == "--ticks") {
             const std::string_view text = i + 1 < argc ? argv[++i] : "";
             std::uint64_t count = 0;
@@ -148,8 +210,17 @@ int run(int argc, char **argv) {
     for (const ecs::Entity entity : game.spawned()) {
         log_state(game, entity, view(label(game, entity)));
     }
-    play(game, ticks);
-    return 0;
+    std::optional<Display> display;
+    if (window) {
+        try {
+            display.emplace(game, spdlog::should_log(spdlog::level::debug));
+        } catch (const std::exception &error) {
+            spdlog::error("no window: {}", error.what());
+            return 1;
+        }
+    }
+    play(game, ticks, display ? &*display : nullptr);
+    return display && display->failed() ? 1 : 0;
 }
 
 int new_game(const char *name) {
@@ -182,8 +253,8 @@ int install_skills() {
 
 void log_usage() {
     spdlog::info("usage: ForgeExten new <name>");
-    spdlog::info(
-        "       ForgeExten run [--debug] [--ticks N] [packages directory]");
+    spdlog::info("       ForgeExten run [--debug] [--window] [--ticks N] "
+                 "[packages directory]");
     spdlog::info("       ForgeExten skills install");
 }
 

@@ -21,6 +21,11 @@ void *operator new(std::size_t size) {
     }
     throw std::bad_alloc();
 }
+// nothrow too, so that whatever a library allocates matches the delete below
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+    ++allocations;
+    return std::malloc(size > 0 ? size : 1);
+}
 void operator delete(void *memory) noexcept { std::free(memory); }
 void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
 
