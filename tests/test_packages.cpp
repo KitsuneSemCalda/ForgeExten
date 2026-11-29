@@ -85,6 +85,28 @@ TEST_CASE("shared and repeated dependencies load once, in order") {
     CHECK(content.components[3].name == "d:c");
 }
 
+TEST_CASE("many definitions keep registration order and resolve by name") {
+    // descending names, so that registration order differs from name order
+    std::string init;
+    for (int i = 99; i >= 0; --i) {
+        const std::string n = std::to_string(100 + i);
+        init += "register.component('p:c" + n + "', { n = " + n + " })\n";
+        init += "register.entity('p:e" + n + "', { components = { ['p:c" + n +
+                "'] = {} } })\n";
+    }
+    Directory directory;
+    directory.package("p", init);
+    const Content content = directory.load();
+    REQUIRE(content.entities.size() == 100);
+    CHECK(content.components.front().name == "p:c199");
+    CHECK(content.components.back().name == "p:c100");
+    for (const EntityType &entity : content.entities) {
+        const ComponentType &component =
+            content.components[entity.components.at(0).component];
+        CHECK(component.name.substr(3) == entity.name.substr(3));
+    }
+}
+
 TEST_CASE("a dependent package overrides fields and adds components") {
     Directory directory;
     directory.package("base", base_init);

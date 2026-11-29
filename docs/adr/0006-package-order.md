@@ -1,4 +1,4 @@
-# 0006. Red-black tree for package order
+# 0006. Red-black tree for package order and definition names
 
 - Date: 2026-11-29
 - Status: approved, implemented, tested and measured.
@@ -9,6 +9,7 @@
 - Package order uses it to find packages by name and to list them in name order, then runs a topological sort (Kahn) with a priority queue.
 - The order itself is unchanged from ADR 0005: dependencies first, ties by name.
 - A tree alone cannot order dependencies; it is the index the sort uses.
+- Components, entities, systems, scenes and events are also found by name through the tree. Their vectors keep the registration order.
 
 ## Alternatives
 
@@ -35,9 +36,18 @@ The gain comes from the new sort and the indexed lookup together. The same sort 
 
 Not covered: Clang timings, other dependency shapes, and memory use.
 
-## Not covered by this decision
+## Measured: definition lookup
 
-Looking up components, entities and other definitions by name is still a linear scan. With 10 000 components and 10 000 entities, boot took 439 ms, against 48 ms with a `std::map` index in a spike.
+`load_script` with N components and N entities, median ms, two runs, same machine:
+
+| N | Linear (GCC) | `RedBlackTree` GCC / Clang | `std::map` GCC / Clang |
+| --- | --- | --- | --- |
+| 1 000 | 7.5 | 4.3 to 4.4 / 4.9 to 5.1 | 4.2 / 5.3 to 5.6 |
+| 10 000 | 439 | 49 to 53 / 57 to 69 | 48 to 50 / 58 to 62 |
+
+The engine's tree is on par with `std::map`. One earlier GCC run of the tree gave 80 ms at 10 000 and did not repeat. The linear figure is from a separate, earlier run. Not covered: many systems, events or scenes.
+
+Field names and scene entity names are still searched linearly.
 
 ## Revisit when
 

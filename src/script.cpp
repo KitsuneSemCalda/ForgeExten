@@ -159,6 +159,16 @@ std::uint32_t read_ticks(const sol::object &value, const std::string &what) {
     return static_cast<std::uint32_t>(result);
 }
 
+// Registered name -> position in the matching Content vector, which keeps the
+// registration order.
+using NameIndex = RedBlackTree<std::string, std::uint32_t>;
+
+std::optional<std::uint32_t> position_of(NameIndex &index,
+                                         std::string_view name) {
+    const std::uint32_t *found = index.find(name);
+    return found == nullptr ? std::nullopt : std::optional(*found);
+}
+
 std::string_view namespace_of(std::string_view name) {
     return name.substr(0, name.find(':'));
 }
@@ -170,7 +180,7 @@ class Loader {
 
     void component(const sol::object &name_value, const sol::object &fields) {
         ComponentType type;
-        type.name = new_name(content.components, name_value, "component name");
+        type.name = new_name(components_, name_value, "component name");
         for (const auto &[name, value] : read_table(fields, type.name)) {
             const std::string what = type.name + "." + name;
             if (!is_identifier(name)) {
@@ -181,21 +191,21 @@ class Loader {
                                        : FieldType::number;
             type.fields.push_back({name, kind, read_value(value, kind, what)});
         }
-        content.components.push_back(std::move(type));
+        append(components_, content.components, std::move(type));
     }
 
     void entity(const sol::object &name_value, const sol::object &definition) {
         EntityType type;
-        type.name = new_name(content.entities, name_value, "entity name");
+        type.name = new_name(entities_, name_value, "entity name");
         apply_components(type, definition, type.name);
-        content.entities.push_back(std::move(type));
+        append(entities_, content.entities, std::move(type));
     }
 
     // Changes fields of, or adds components to, an entity of a dependency.
     void override_entity(const sol::object &name_value,
                          const sol::object &definition) {
         const std::string name = read_name(name_value, "override name");
-        const auto index = find_named(content.entities, name);
+        const auto index = position_of(entities_, name);
         if (!index) {
             fail("override: unknown entity '" + name + "'");
         }
@@ -211,7 +221,7 @@ class Loader {
 
     void system(const sol::object &name_value, const sol::object &definition) {
         System result;
-        result.name = new_name(content.systems, name_value, "system name");
+        result.name = new_name(systems_, name_value, "system name");
         const std::string &name = result.name;
         const Table table = read_table(definition, name);
         reject_unknown_keys(table, name, {"on", "with", "without", "run"});
@@ -246,12 +256,12 @@ class Loader {
             std::holds_alternative<SwingBehavior>(result.behavior)) {
             fail(name + ": swing runs every tick and cannot have 'on'");
         }
-        content.systems.push_back(std::move(result));
+        append(systems_, content.systems, std::move(result));
     }
 
     void scene(const sol::object &name_value, const sol::object &definition) {
         Scene result;
-        result.name = new_name(content.scenes, name_value, "scene name");
+        result.name = new_name(scenes_, name_value, "scene name");
         const std::string &name = result.name;
         const Table table = read_table(definition, name);
         reject_unknown_keys(table, name, {"ticks", "entities", "events"});
@@ -271,7 +281,7 @@ class Loader {
             }
             const std::string type =
                 read_string(take(entry, "type"), entities + ".type");
-            const auto index = find_named(content.entities, type);
+            const auto index = position_of(entities_, type);
             if (!index) {
                 fail(entities + ": unknown entity '" + type + "'");
             }
@@ -298,7 +308,7 @@ class Loader {
                 result.events.push_back(event);
             }
         }
-        content.scenes.push_back(std::move(result));
+        append(scenes_, content.scenes, std::move(result));
     }
 
     // Checks that need every registration to be in.
@@ -329,9 +339,16 @@ class Loader {
     }
 
   private:
+    NameIndex components_, entities_, systems_, scenes_, events_;
+
     template <class T>
-    std::string new_name(const std::vector<T> &existing,
-                         const sol::object &value,
+    static void append(NameIndex &index, std::vector<T> &items, T item) {
+        const auto position = static_cast<std::uint32_t>(items.size());
+        VERIFY(index.insert(item.name, position)); // new_name() checked it
+        items.push_back(std::move(item));
+    }
+
+    std::string new_name(NameIndex &existing, const sol::object &value,
                          const std::string &what) const {
         std::string name = read_name(value, what);
         if (package != nullptr && namespace_of(name) != package->name) {
@@ -339,14 +356,14 @@ class Loader {
                  "' must be in the namespace of package '" + package->name +
                  "'");
         }
-        if (find_named(existing, name)) {
+        if (existing.find(name) != nullptr) {
             fail("'" + name + "' is already registered");
         }
         return name;
     }
 
     void apply_components(EntityType &type, const sol::object &definition,
-                          const std::string &name) const {
+                          const std::string &name) {
         const Table table = read_table(definition, name);
         reject_unknown_keys(table, name, {"components"});
         const std::string what = name + ".components";
@@ -377,9 +394,8 @@ class Loader {
         }
     }
 
-    ComponentId component_id(const std::string &name,
-                             const std::string &what) const {
-        const auto id = find_named(content.components, name);
+    ComponentId component_id(const std::string &name, const std::string &what) {
+        const auto id = position_of(components_, name);
         if (!id) {
             fail(what + ": unknown component '" + name + "'");
         }
@@ -387,13 +403,13 @@ class Loader {
     }
 
     EventId event_id(const std::string &name) {
-        for (EventId i = 0; i < content.events.size(); ++i) {
-            if (content.events[i] == name) {
-                return i;
-            }
+        if (const auto id = position_of(events_, name)) {
+            return *id;
         }
+        const auto id = static_cast<EventId>(content.events.size());
+        VERIFY(events_.insert(name, id));
         content.events.push_back(name);
-        return static_cast<EventId>(content.events.size() - 1);
+        return id;
     }
 
     FieldRef field_ref(const BehaviorCall &call, const std::string &argument,
