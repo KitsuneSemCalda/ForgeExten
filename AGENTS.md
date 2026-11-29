@@ -131,7 +131,7 @@ If the evidence contradicts the suggested option, say so. The user makes the fin
 
 ## Layout and commands
 
-The xmake project is at the repository root. Sources are in `src/`, tests in `tests/` and decision records in `docs/adr/`.
+The xmake project is at the repository root. Headers are in `include/`, implementations in `src/`, game scripts in `scripts/`, tests in `tests/` and decision records in `docs/adr/`.
 
 ```sh
 xmake f -m debug                    # configure
@@ -140,7 +140,7 @@ xmake run ForgeExten                # run
 xmake test                          # build and run tests
 xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
 xmake f -c -m debug                 # disable them again
-clang-format --dry-run -Werror src/*.cpp src/*.hpp tests/*.cpp
+clang-format --dry-run -Werror include/*.hpp src/*.cpp tests/*.cpp
 ```
 
 Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), `register.entity` ([ADR 0003](docs/adr/0003-register-entity-format.md)) and a door demo in the terminal. Vulkan-Hpp is not configured yet.
