@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules, systems, scenes and the built-in move behavior. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes and the built-in move behavior. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -13,8 +13,9 @@ Write content in the game's own package: `packages/<package>/init.lua`, or other
 
 - An **entity** reacts through its **machine**: it is in one state at a time.
 - Entities tell the **world** what happened by emitting events. They cannot reach each other directly.
-- The world answers with **rules**, which send events to entities of one type on the next tick.
+- The world answers with **rules** on the next tick: send an event to entities of one type, create an entity, or add a scene.
 - Events from outside (today, those listed in a scene) reach entities at once.
+- The world has **no end**. The tick is only its step counter, and a scene adds to the world and never finishes it.
 
 ## Complete example
 
@@ -55,7 +56,17 @@ register.entity("demo:door", {
 })
 register.entity("demo:bell", { components = {}, machine = "demo:bell_logic" })
 
+register.machine("demo:moth_life", {
+    initial = "flying",
+    states = {
+        flying = { on = { ["demo:ring"] = "gone" } },
+        gone = { destroy = true },
+    },
+})
+register.entity("demo:moth", { components = {}, machine = "demo:moth_life" })
+
 register.rule("demo:opening_rings", { on = "demo:opened", send = "demo:ring", to = "demo:bell" })
+register.rule("demo:opening_draws_moths", { on = "demo:opened", spawn = "demo:moth" })
 
 -- runs every tick, whatever the state
 register.system("demo:time", {
@@ -63,8 +74,10 @@ register.system("demo:time", {
     run = behavior.move { value = "clock.time", to = "clock.never", speed = "clock.rate" },
 })
 
+register.scene("demo:night", { entities = { { name = "owl", type = "demo:moth" } } })
+register.rule("demo:bell_brings_night", { on = "demo:rang", scene = "demo:night" })
+
 register.scene("demo:start", {
-    ticks = 120,
     entities = { { name = "front", type = "demo:door" }, { name = "bell", type = "demo:bell" } },
     events = { { tick = 0, name = "demo:interact", target = "front" } },
 })
@@ -75,23 +88,28 @@ Replace `demo` with the package name.
 ## Rules of registration
 
 - Names are `namespace:name` using `a-z`, `0-9` and `_`. A package registers only in its own namespace, and each name once.
-- Register before use: components, then machines and systems, then entities, then rules and scenes. Order inside `init.lua` matters.
+- Register before use: components, then machines and systems, then entities, then scenes, then rules. Order inside `init.lua` matters.
 - `register.component(name, fields)`: each field is a number or a boolean, and the value given is its default. `{}` makes a tag. There are no strings, vectors or tables as fields.
 - `register.machine(name, { with, initial, states })`:
   - `with` (optional) maps an alias to a component; behaviors refer to fields as `"alias.field"`. An entity using the machine must have these components.
-  - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, run, done, emit }`, all optional.
+  - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, run, done, emit, destroy }`, all optional.
+  - `destroy = true`: the entity emits `emit`, if any, and ceases to exist at the end of the tick. Such a state has no `on`, `run` or `done`, and cannot be `initial`.
   - `on` maps an event name to the next state. A state ignores events it does not list.
   - `run` is a behavior executed every tick while in the state. `done` (needs `run`) is the state entered when the behavior finishes.
   - `emit` is an event emitted **every time** a transition enters the state. The initial state does not emit at spawn. If returning to a place must not announce it again, use a separate state without `emit`.
 - `register.entity(name, { components = { [component] = { field = value } }, machine = name })`. `machine` is optional, one per entity.
-- `register.rule(name, { on, send, to })`: when `on` is emitted by an entity or comes from the scene, every entity of type `to` receives `send` on the next tick. `to` must have a machine. A rule cannot pick a single instance, and an `override` creates no new type.
+- `register.rule(name, { on, ... })`: answers `on`, emitted by an entity or sent by a scene, on the next tick, with exactly one of:
+  - `send = event, to = type`: every entity of the type receives the event. `to` must have a machine.
+  - `spawn = type`: one entity is created, in its initial state (which does not emit). It acts from the next tick.
+  - `scene = name`: the scene's entities and events are added; what exists stays. It can be added again and again.
+  A rule cannot pick a single instance, and an `override` creates no new type. There is no limit on entities: a spawn or scene rule that feeds itself needs a `destroy` state to balance it.
 - `register.system(name, { with, without, run })`: runs `run` every tick (60 per second) on every entity with all of `with` and none of `without`. Systems do not receive events.
-- `register.scene(name, { ticks, entities, events })`: `entities` is a list of `{ name, type }`, `events` a list of `{ tick, name, target }`. Without `target`, the event reaches every entity whose current state accepts it. **Only the first registered scene is run.**
+- `register.scene(name, { entities, events })`: `entities` is a list of `{ name, type }`, `events` an optional list of `{ tick, name, target }`, with `tick` counted from when the scene enters the world. Without `target`, the event reaches every entity whose current state accepts it. **The first registered scene starts the world**; others enter through rules.
 - Entities in a scene take the values of their type; there are no per-instance values.
 
 ## Order inside a tick
 
-Events sent by the scene are applied first. Then rules deliver, states run (one transition per entity per event or `done`), and systems run. What was emitted reaches the rules on the next tick; the same event emitted by several entities in one tick reaches them once.
+Scene events that are due are applied first. Then rules answer the previous tick, states run (one transition per entity per event or `done`), systems run, and last entities are created and destroyed. What was emitted reaches the rules on the next tick; the same event emitted by several entities in one tick reaches them once, so it spawns one entity.
 
 ## Behaviors
 
@@ -101,4 +119,4 @@ Events sent by the scene are applied first. Then rules deliver, states run (one 
 
 ## Check the result
 
-Run `ForgeExten run` in the game folder, or `ForgeExten run --debug` to see field values. Use the `forgeexten-debug` skill when the boot fails or the log is not what you expect.
+`ForgeExten run` goes on at 60 ticks per second until interrupted, so as an agent always use `ForgeExten run --ticks 600` in the game folder, which runs 600 ticks at once and stops. Add `--debug` to see field values. Use the `forgeexten-debug` skill when the boot fails or the log is not what you expect.

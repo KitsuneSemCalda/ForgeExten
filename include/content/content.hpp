@@ -62,6 +62,7 @@ struct State {
     std::optional<Behavior> run; // every tick while in this state
     std::optional<StateId> done; // entered when `run` is done
     std::optional<EventId> emit; // emitted when a transition enters it
+    bool destroy = false;        // the entity ceases to exist after this tick
 };
 
 // How the entities of a type react: one state at a time.
@@ -83,12 +84,30 @@ struct EntityType {
     std::optional<std::uint32_t> machine; // index into Content::machines
 };
 
-// What the world does with an event that an entity emits, or that comes from
-// outside: it sends `send` to every entity of type `to` on the next tick.
+// What the world can do about an event.
+
+// Sends `event` to every entity of type `to`.
+struct SendAction {
+    EventId event;
+    std::size_t to; // index into Content::entities
+};
+// Creates one entity.
+struct SpawnAction {
+    std::size_t type; // index into Content::entities
+};
+// Adds a scene to the world, which keeps what it already has.
+struct SceneAction {
+    std::size_t scene; // index into Content::scenes
+};
+
+using Action = std::variant<SendAction, SpawnAction, SceneAction>;
+
+// The world's answer, on the next tick, to an event that an entity emits or
+// that comes from outside.
 struct Rule {
     std::string name;
-    EventId on, send;
-    std::size_t to; // index into Content::entities
+    EventId on;
+    Action action;
 };
 
 struct SceneEntity {
@@ -97,14 +116,13 @@ struct SceneEntity {
 };
 
 struct SceneEvent {
-    std::uint32_t tick;
+    std::uint32_t tick; // counted from the tick the scene enters the world
     EventId event;
     std::optional<std::uint32_t> target; // index into Scene::entities
 };
 
 struct Scene {
     std::string name;
-    std::uint32_t ticks;
     std::vector<SceneEntity> entities;
     std::vector<SceneEvent> events;
 };

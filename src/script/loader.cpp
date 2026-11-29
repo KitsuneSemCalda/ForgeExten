@@ -141,7 +141,7 @@ void Loader::machine(const sol::object &name_value,
         if (!is_identifier(state)) {
             fail(name + ".states: '" + state + "' must use a-z, 0-9 and _");
         }
-        result.states.push_back({state, {}, {}, {}, {}});
+        result.states.push_back({state, {}, {}, {}, {}, false});
     }
     const auto state_id = [&](const sol::object &value,
                               const std::string &what) {
@@ -157,7 +157,16 @@ void Loader::machine(const sol::object &name_value,
     for (content::State &state : result.states) {
         const std::string what = name + "." + state.name;
         const Table body = read_table(take(states, state.name), what);
-        reject_unknown_keys(body, what, {"on", "run", "done", "emit"});
+        reject_unknown_keys(body, what,
+                            {"on", "run", "done", "emit", "destroy"});
+        if (const auto destroy = take(body, "destroy"); !is_nil(destroy)) {
+            state.destroy = read_value(destroy, content::FieldType::boolean,
+                                       what + ".destroy") != 0.0f;
+            if (state.destroy &&
+                !(is_nil(take(body, "on")) && is_nil(take(body, "run")))) {
+                fail(what + ": a destroy state has no on, run or done");
+            }
+        }
         if (const auto on = take(body, "on"); !is_nil(on)) {
             for (const auto &[event, target] : read_table(on, what + ".on")) {
                 const std::string where = what + ".on";
@@ -179,6 +188,9 @@ void Loader::machine(const sol::object &name_value,
             state.emit = event_id(read_name(emit, what + ".emit"));
         }
     }
+    if (result.states[result.initial].destroy) {
+        fail(name + ".initial cannot be a destroy state");
+    }
     append(machines_, content.machines, std::move(result));
 }
 
@@ -188,18 +200,47 @@ void Loader::rule(const sol::object &name_value,
     result.name = new_name(rules_, name_value, "rule name");
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"on", "send", "to"});
+    reject_unknown_keys(table, name, {"on", "send", "to", "spawn", "scene"});
     result.on = event_id(read_name(take(table, "on"), name + ".on"));
-    result.send = event_id(read_name(take(table, "send"), name + ".send"));
-    const std::string to = read_string(take(table, "to"), name + ".to");
-    const auto type = position_of(entities_, to);
-    if (!type) {
-        fail(name + ".to: unknown entity '" + to + "'");
+
+    const auto send = take(table, "send");
+    const auto spawn = take(table, "spawn");
+    const auto scene = take(table, "scene");
+    if (!is_nil(send) + !is_nil(spawn) + !is_nil(scene) != 1) {
+        fail(name + " needs exactly one of send, spawn and scene");
     }
-    if (!content.entities[*type].machine) {
-        fail(name + ".to: '" + to + "' has no machine to receive events");
+    if (is_nil(send) && !is_nil(take(table, "to"))) {
+        fail(name + ".to only goes with send");
     }
-    result.to = *type;
+    const auto entity_type = [&](const sol::object &value,
+                                 const std::string &what) {
+        const std::string type = read_string(value, what);
+        const auto index = position_of(entities_, type);
+        if (!index) {
+            fail(what + ": unknown entity '" + type + "'");
+        }
+        return *index;
+    };
+    if (!is_nil(send)) {
+        const content::EventId event =
+            event_id(read_name(send, name + ".send"));
+        const auto to = entity_type(take(table, "to"), name + ".to");
+        if (!content.entities[to].machine) {
+            fail(name + ".to: '" + content.entities[to].name +
+                 "' has no machine to receive events");
+        }
+        result.action = content::SendAction{event, to};
+    } else if (!is_nil(spawn)) {
+        result.action =
+            content::SpawnAction{entity_type(spawn, name + ".spawn")};
+    } else {
+        const std::string target = read_string(scene, name + ".scene");
+        const auto index = position_of(scenes_, target);
+        if (!index) {
+            fail(name + ".scene: unknown scene '" + target + "'");
+        }
+        result.action = content::SceneAction{*index};
+    }
     append(rules_, content.rules, std::move(result));
 }
 
@@ -209,8 +250,7 @@ void Loader::scene(const sol::object &name_value,
     result.name = new_name(scenes_, name_value, "scene name");
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"ticks", "entities", "events"});
-    result.ticks = read_ticks(take(table, "ticks"), name + ".ticks");
+    reject_unknown_keys(table, name, {"entities", "events"});
     const std::string entities = name + ".entities";
     for (const auto &value : read_list(take(table, "entities"), entities)) {
         const Table entry = read_table(value, entities);

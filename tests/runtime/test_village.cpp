@@ -15,9 +15,7 @@ TEST_CASE("the village keeps living with no event from outside") {
     REQUIRE(game.content().scenes.size() == 1);
     const content::Scene scene = game.content().scenes.front();
     CHECK(scene.events.empty());
-    for (const content::SceneEntity &entity : scene.entities) {
-        game.spawn(entity.type);
-    }
+    game.load(0);
 
     // what happened between one sunrise and the next
     std::vector<std::map<std::string, int>> days;

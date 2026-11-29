@@ -42,6 +42,16 @@ bool apply(ecs::World &world, ecs::Entity entity,
 
 } // namespace
 
+std::chrono::steady_clock::time_point
+next_step(std::chrono::steady_clock::time_point last,
+          std::chrono::steady_clock::time_point now) {
+    const auto step =
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<float>(fixed_step_seconds));
+    const auto next = last + step;
+    return now - next > step * max_late_steps ? now : next;
+}
+
 Game::Game(content::Content content, std::uint32_t capacity)
     : content_(std::move(content)), world_(field_counts(content_), capacity),
       queued_(content_.events.size()) {
@@ -59,6 +69,15 @@ Game::Game(content::Content content, std::uint32_t capacity)
         }
     }
     emit_kinds_ = static_cast<std::size_t>(std::ranges::count(emits, 1));
+    std::size_t scene_events = 0;
+    for (const content::Scene &scene : content_.scenes) {
+        scene_events += scene.events.size();
+    }
+    due_.reserve(scene_events);
+    sent_.reserve(scene_events);
+    loaded_.resize(content_.scenes.size());
+    spawns_.reserve(content_.rules.size());
+    scenes_.reserve(content_.rules.size());
     current_.reserve(content_.events.size());
     next_.reserve(content_.events.size());
     reserve_buffers();
@@ -69,6 +88,10 @@ void Game::reserve_buffers() {
     emitted_.reserve(emit_kinds_ * world_.capacity());
     emitting_.reserve(emit_kinds_ * world_.capacity());
     logged_.resize(content_.events.size() * world_.capacity());
+    names_.resize(world_.capacity());
+    doomed_.reserve(world_.capacity());
+    destroyed_.reserve(world_.capacity());
+    spawned_.reserve(world_.capacity());
 }
 
 ecs::ComponentId Game::state_component(std::size_t machine) const {
@@ -84,6 +107,7 @@ ecs::Entity Game::spawn(std::size_t type) {
     const content::EntityType &entity_type = content_.entities[type];
     const ecs::Entity entity = world_.create();
     reserve_buffers(); // the world may have grown
+    names_[entity.index] = {entity_type.name, false};
     for (const content::ComponentValues &entry : entity_type.components) {
         VERIFY(world_.add(entity, entry.component, entry.values));
     }
@@ -95,6 +119,42 @@ ecs::Entity Game::spawn(std::size_t type) {
                           {&initial, 1}));
     }
     return entity;
+}
+
+// Scene content counts as entity creation: it may grow the buffers.
+void Game::load(std::size_t scene) {
+    VERIFY(scene < content_.scenes.size());
+    const content::Scene &source = content_.scenes[scene];
+    // a scene that enters again would repeat its names
+    const bool first = loaded_[scene] == 0;
+    loaded_[scene] = 1;
+    std::vector<ecs::Entity> entities;
+    entities.reserve(source.entities.size());
+    for (const content::SceneEntity &entry : source.entities) {
+        entities.push_back(spawn(entry.type));
+        if (first) {
+            names_[entities.back().index] = {entry.name, true};
+        }
+        spawned_.push_back(entities.back());
+    }
+    for (const content::SceneEvent &event : source.events) {
+        std::optional<ecs::Entity> target;
+        if (event.target) {
+            target = entities[*event.target];
+        }
+        due_.push_back({now_ + event.tick, {target, event.event}});
+    }
+    sent_.reserve(due_.size());
+}
+
+std::string_view Game::name(ecs::Entity entity) const {
+    VERIFY(entity.index < names_.size());
+    return names_[entity.index].text;
+}
+
+bool Game::named(ecs::Entity entity) const {
+    VERIFY(entity.index < names_.size());
+    return names_[entity.index].from_scene;
 }
 
 std::optional<std::string_view> Game::state(ecs::Entity entity) {
@@ -119,6 +179,9 @@ void Game::enter(std::size_t machine, ecs::Entity entity,
                  content::StateId state) {
     world_.value(entity, state_component(machine), 0) =
         static_cast<float>(state);
+    if (content_.machines[machine].states[state].destroy) {
+        doomed_.push_back(entity);
+    }
     const auto emit = content_.machines[machine].states[state].emit;
     if (!emit) {
         return;
@@ -172,23 +235,49 @@ bool Game::run(const content::Behavior &behavior, ecs::Entity entity) {
         behavior);
 }
 
-void Game::tick() {
-    // the world: rules answer the events of the previous tick
+void Game::apply_rules() {
     for (const content::EventId event : current_) {
         for (const content::Rule &rule : content_.rules) {
             if (rule.on != event) {
                 continue;
             }
-            spdlog::debug("rule {} sends {}", rule.name,
-                          content_.events[rule.send]);
-            const auto machine = content_.entities[rule.to].machine;
-            VERIFY(machine.has_value());
-            // only the entities of the rule's type, which share the machine
-            const ecs::ComponentId required[] = {state_component(*machine),
-                                                 type_component(rule.to)};
-            broadcast(*machine, rule.send, required);
+            if (const auto *send =
+                    std::get_if<content::SendAction>(&rule.action)) {
+                spdlog::debug("rule {} sends {}", rule.name,
+                              content_.events[send->event]);
+                const auto machine = content_.entities[send->to].machine;
+                VERIFY(machine.has_value());
+                // only the entities of the type, which share the machine
+                const ecs::ComponentId required[] = {state_component(*machine),
+                                                     type_component(send->to)};
+                broadcast(*machine, send->event, required);
+            } else if (const auto *spawn =
+                           std::get_if<content::SpawnAction>(&rule.action)) {
+                spawns_.push_back(spawn->type);
+            } else {
+                scenes_.push_back(
+                    std::get<content::SceneAction>(rule.action).scene);
+            }
         }
     }
+}
+
+void Game::tick() {
+    sent_.clear();
+    spawned_.clear();
+    destroyed_.clear();
+
+    // the scenes: their events that are due
+    for (const Due &due : due_) {
+        if (due.tick == now_) {
+            send(due.event.event, due.event.target);
+            sent_.push_back(due.event);
+        }
+    }
+    std::erase_if(due_, [this](const Due &due) { return due.tick <= now_; });
+
+    // the world: rules answer the events of the previous tick
+    apply_rules();
 
     // the entities: what each current state does
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
@@ -217,6 +306,23 @@ void Game::tick() {
     for (const EmittedEvent &event : emitted_) {
         logged_[event.entity.index * content_.events.size() + event.event] = 0;
     }
+    ++now_;
+
+    // creation before destruction, so that no index is reused within a tick
+    for (const std::size_t type : spawns_) {
+        spawned_.push_back(spawn(type));
+    }
+    spawns_.clear();
+    for (const std::size_t scene : scenes_) {
+        load(scene);
+    }
+    scenes_.clear();
+    for (const ecs::Entity entity : doomed_) {
+        if (world_.destroy(entity)) { // unless the host already did
+            destroyed_.push_back(entity);
+        }
+    }
+    doomed_.clear();
 }
 
 } // namespace forgeexten::runtime

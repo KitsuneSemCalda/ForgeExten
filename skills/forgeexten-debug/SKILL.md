@@ -6,12 +6,15 @@ description: Diagnose a ForgeExten game - boot errors from Lua registration or p
 # Debugging a ForgeExten game
 
 ```sh
-ForgeExten run [--debug] [packages directory]    # default directory: ./packages
+ForgeExten run [--debug] [--ticks N] [packages directory]    # default directory: ./packages
 ```
 
-- `[info] tick N: event -> target` is an event sent by the scene.
+Without `--ticks` the world never stops (60 ticks per second); as an agent always pass `--ticks N`.
+
+- `[info] tick N: event -> target` is an event sent by a scene.
 - `[info] tick N: event (entity)` is an event emitted by an entity entering a state.
-- `--debug` adds `entity state=name` and one line per component with its fields: for every entity after each sent event, and for the emitting entity after an emitted one. It also prints `rule name sends event` when a rule delivers. It does not print every tick, nor state changes that emit nothing.
+- `[info] tick N: spawned name` and `destroyed name`. An entity not named by a scene shows as `type#index`.
+- `--debug` adds, for a targeted entity, an emitting one and a spawned one, `name state=...` and one line per component. It also prints `rule name sends event`. It does not print every tick, nor state changes that emit nothing.
 
 ## Boot errors
 
@@ -24,13 +27,14 @@ Scripts have no time limit: if the boot hangs, look for an endless loop.
 Check in this order, using the log:
 
 1. `no scene is registered`: add `register.scene`.
-2. Another package registered a scene first; only the first one runs.
-3. The scene's events: `tick` must be below `ticks`, and `name` must appear in a state's `on` or in a rule's `on`. A misspelled event name is not an error, it is just an event nobody handles.
+2. Another package registered a scene first; only the first one starts the world, the others need a rule with `scene`.
+3. The scene's events: `tick` counts from when the scene entered, and `name` must appear in a state's `on` or in a rule's `on`. A misspelled event name is not an error, it is just an event nobody handles.
 4. The entity has a `machine`, and its **current** state lists the event.
 5. For movement: only the current state's `run`, or a system, moves values.
-6. The scene ends before the movement does: increase `ticks` (60 per second).
+6. The run was too short: raise `--ticks` (60 per second).
 7. An entity should react to another: that needs a `register.rule`; emitted events do not reach entities by themselves. `to` is the entity type.
 8. A reaction repeats unexpectedly: `emit` fires every time the state is entered. A missing second reaction: the same event emitted twice in one tick reaches the rules once.
 9. Systems run after the states, in registration order.
+10. `entity capacity ... exceeded` again and again: something is spawned and never destroyed.
 
 If the content is right and the engine still behaves wrongly, reduce it to the smallest package that shows the problem and report it as an engine bug. Do not work around it silently.

@@ -45,7 +45,7 @@ These change the remote repository or consult external services. Route to them o
 
 ForgeExten is a modular engine for creating and running 3D games of any genre. Visual content (models and textures) is registered separately from logic (rules and behaviors), in game packages and mods. No visual editor is planned.
 
-The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Package order uses the engine's red-black tree ([ADR 0006](docs/adr/0006-package-order.md)). Entities are state machines and the world answers their events with rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)). Model and texture formats are not defined yet: do not treat them as decided.
+The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Package order uses the engine's red-black tree ([ADR 0006](docs/adr/0006-package-order.md)). Entities are state machines and the world answers their events with rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)). The world has no end: the tick is only its step counter, and rules spawn entities and add scenes ([ADR 0011](docs/adr/0011-endless-world.md)). Model and texture formats are not defined yet: do not treat them as decided.
 
 ## Tech stack
 
@@ -148,9 +148,10 @@ The xmake project is at the repository root. Headers are in `include/<module>/`,
 ```sh
 xmake f -m debug                    # configure
 xmake                               # build
-xmake run ForgeExten run tests/fixtures/door/packages   # run the door demo
+xmake run ForgeExten run tests/fixtures/door/packages   # run the door demo until Ctrl+C
 xmake run ForgeExten run tests/fixtures/village/packages # run the village demo
 xmake run ForgeExten run tests/fixtures/realm/packages   # villages at war and peace
+xmake run ForgeExten run --ticks 600 tests/fixtures/door/packages  # 600 ticks at once
 xmake install -o ~/.local           # install the executable
 xmake test                          # build and run tests
 xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test

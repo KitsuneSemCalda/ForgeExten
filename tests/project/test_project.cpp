@@ -102,7 +102,7 @@ TEST_CASE("the example in the content skill loads") {
         lua_blocks(read("skills/forgeexten-content/SKILL.md")));
     CHECK(content.components.size() == 3);
     CHECK(content.systems.size() == 1);
-    CHECK(content.machines.size() == 2);
-    CHECK(content.rules.size() == 1);
-    CHECK(content.scenes.size() == 1);
+    CHECK(content.machines.size() == 3);
+    CHECK(content.rules.size() == 3);
+    CHECK(content.scenes.size() == 2);
 }

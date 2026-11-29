@@ -4,18 +4,35 @@
 
 #include <spdlog/spdlog.h>
 
+#include <charconv>
+#include <chrono>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <iterator>
 #include <optional>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 using namespace forgeexten;
 
 namespace {
+
+// "name", or "type#index" for an entity that no scene named.
+fmt::memory_buffer label(const runtime::Game &game, ecs::Entity entity) {
+    fmt::memory_buffer text;
+    fmt::format_to(std::back_inserter(text), "{}", game.name(entity));
+    if (!game.named(entity)) {
+        fmt::format_to(std::back_inserter(text), "#{}", entity.index);
+    }
+    return text;
+}
+
+std::string_view view(const fmt::memory_buffer &text) {
+    return {text.data(), text.size()};
+}
 
 // One line per component, short enough for spdlog not to allocate.
 void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
@@ -47,51 +64,67 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
     }
 }
 
-void play(runtime::Game &game, const content::Scene &scene) {
-    std::vector<ecs::Entity> entities;
-    for (const content::SceneEntity &entry : scene.entities) {
-        entities.push_back(game.spawn(entry.type));
+void log_tick(runtime::Game &game, std::uint64_t tick) {
+    const content::Content &content = game.content();
+    for (const runtime::SentEvent &sent : game.sent()) {
+        if (!sent.target) {
+            spdlog::info("tick {}: {} -> all", tick,
+                         content.events[sent.event]);
+            continue;
+        }
+        const auto name = label(game, *sent.target);
+        spdlog::info("tick {}: {} -> {}", tick, content.events[sent.event],
+                     view(name));
+        log_state(game, *sent.target, view(name));
     }
-    const auto log_all = [&] {
-        for (std::size_t i = 0; i < entities.size(); ++i) {
-            log_state(game, entities[i], scene.entities[i].name);
+    for (const runtime::EmittedEvent &event : game.emitted()) {
+        const auto name = label(game, event.entity);
+        spdlog::info("tick {}: {} ({})", tick, content.events[event.event],
+                     view(name));
+        log_state(game, event.entity, view(name));
+    }
+    for (const ecs::Entity entity : game.spawned()) {
+        const auto name = label(game, entity);
+        spdlog::info("tick {}: spawned {}", tick, view(name));
+        log_state(game, entity, view(name));
+    }
+    for (const ecs::Entity entity : game.destroyed()) {
+        spdlog::info("tick {}: destroyed {}", tick, view(label(game, entity)));
+    }
+}
+
+// Runs until interrupted, in real time. With `ticks`, runs that many at once.
+void play(runtime::Game &game, std::optional<std::uint64_t> ticks) {
+    auto due = std::chrono::steady_clock::now();
+    while (!ticks || game.now() < *ticks) {
+        if (!ticks) {
+            std::this_thread::sleep_until(due);
+            due = runtime::next_step(due, std::chrono::steady_clock::now());
         }
-    };
-    for (std::uint32_t tick = 0; tick < scene.ticks; ++tick) {
-        for (const content::SceneEvent &event : scene.events) {
-            if (event.tick != tick) {
-                continue;
-            }
-            std::optional<ecs::Entity> target;
-            std::string_view target_name = "all";
-            if (event.target) {
-                target = entities[*event.target];
-                target_name = scene.entities[*event.target].name;
-            }
-            spdlog::info("tick {}: {} -> {}", tick,
-                         game.content().events[event.event], target_name);
-            game.send(event.event, target);
-            log_all();
-        }
+        const std::uint64_t tick = game.now();
         game.tick();
-        for (const runtime::EmittedEvent &event : game.emitted()) {
-            for (std::size_t i = 0; i < entities.size(); ++i) {
-                if (entities[i] == event.entity) {
-                    spdlog::info("tick {}: {} ({})", tick,
-                                 game.content().events[event.event],
-                                 scene.entities[i].name);
-                    log_state(game, entities[i], scene.entities[i].name);
-                }
-            }
-        }
+        log_tick(game, tick);
     }
 }
 
 int run(int argc, char **argv) {
     const char *directory = "packages";
+    std::optional<std::uint64_t> ticks;
     for (int i = 0; i < argc; ++i) {
-        if (std::string_view(argv[i]) == "--debug") {
+        const std::string_view argument = argv[i];
+        if (argument == "--debug") {
             spdlog::set_level(spdlog::level::debug);
+        } else if (argument == "--ticks") {
+            const std::string_view text = i + 1 < argc ? argv[++i] : "";
+            std::uint64_t count = 0;
+            const auto [end, error] =
+                std::from_chars(text.data(), text.data() + text.size(), count);
+            if (text.empty() || error != std::errc{} ||
+                end != text.data() + text.size()) {
+                spdlog::error("--ticks needs a number");
+                return 1;
+            }
+            ticks = count;
         } else {
             directory = argv[i];
         }
@@ -108,9 +141,14 @@ int run(int argc, char **argv) {
         spdlog::info("no scene is registered, nothing to run");
         return 0;
     }
-    const content::Scene scene = content.scenes.front();
-    runtime::Game game(std::move(content), 16);
-    play(game, scene);
+    // so that an interrupted run loses no lines when piped
+    spdlog::flush_on(spdlog::level::debug);
+    runtime::Game game(std::move(content), 64);
+    game.load(0);
+    for (const ecs::Entity entity : game.spawned()) {
+        log_state(game, entity, view(label(game, entity)));
+    }
+    play(game, ticks);
     return 0;
 }
 
@@ -144,7 +182,8 @@ int install_skills() {
 
 void log_usage() {
     spdlog::info("usage: ForgeExten new <name>");
-    spdlog::info("       ForgeExten run [--debug] [packages directory]");
+    spdlog::info(
+        "       ForgeExten run [--debug] [--ticks N] [packages directory]");
     spdlog::info("       ForgeExten skills install");
 }
 

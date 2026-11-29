@@ -82,7 +82,6 @@ register.rule("base:day_puts_lamps_out", { on = "base:sunrise", send = "base:put
 register.rule("base:night_lights_lamps", { on = "base:sunset", send = "base:light", to = "base:lamp" })
 
 register.scene("base:village", {
-    ticks = 1500, -- three days
     entities = {
         { name = "sun", type = "base:sun" },
         { name = "rooster", type = "base:rooster" },

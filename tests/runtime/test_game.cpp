@@ -296,6 +296,120 @@ TEST_CASE("rules and systems run in registration order") {
     }
 }
 
+TEST_CASE("a rule spawns one entity at the end of the tick, even when two "
+          "emit") {
+    runtime::Game game(
+        thing("{ a = { on = { ['t:fire'] = 'b' } }, "
+              "b = { emit = 't:out' } }",
+              "register.entity('t:child', { components = {} }) "
+              "register.rule('t:r', { on = 't:out', spawn = 't:child' })"),
+        2);
+    game.spawn(0);
+    game.spawn(0);
+    game.send(named(game.content(), "t:fire"));
+    game.tick();
+    CHECK(game.spawned().empty());
+    game.tick();
+    REQUIRE(game.spawned().size() == 1);
+    CHECK(game.name(game.spawned().front()) == "t:child");
+    CHECK_FALSE(game.named(game.spawned().front()));
+    game.tick();
+    CHECK(game.spawned().empty());
+}
+
+TEST_CASE("a destroy state announces itself and the entity is gone") {
+    runtime::Game game(
+        thing("{ a = { on = { ['t:die'] = 'b' } }, "
+              "b = { emit = 't:gone', destroy = true } }",
+              "register.entity('t:heir', { components = {} }) "
+              "register.rule('t:r', { on = 't:gone', spawn = 't:heir' })"),
+        2);
+    const ecs::Entity entity = game.spawn(0);
+    game.send(named(game.content(), "t:die"));
+    CHECK(game.world().alive(entity)); // not before the end of the tick
+    game.tick();
+    CHECK_FALSE(game.world().alive(entity));
+    CHECK(game.destroyed() == std::vector<ecs::Entity>{entity});
+    CHECK(game.emitted().size() == 1);
+    CHECK(game.name(entity) == "t:thing");
+    game.tick(); // the rule still hears it
+    CHECK(game.spawned().size() == 1);
+}
+
+TEST_CASE("a rule adds a scene to the world, and its events count from there") {
+    runtime::Game game(
+        thing("{ a = { on = { ['t:go'] = 'b' } }, b = {} }",
+              "register.scene('t:first', { entities = { { name = 'old', "
+              "type = 't:thing' } }, events = { { tick = 2, "
+              "name = 't:more' } } }) "
+              "register.scene('t:next', { entities = { { name = 'new', "
+              "type = 't:thing' } }, events = { { tick = 1, name = 't:go', "
+              "target = 'new' } } }) "
+              "register.rule('t:r', { on = 't:more', scene = 't:next' })"),
+        1);
+    game.load(0);
+    const ecs::Entity old = game.spawned().front();
+    CHECK(game.name(old) == "old");
+    CHECK(game.named(old));
+
+    for (int i = 0; i < 3; ++i) {
+        game.tick(); // ticks 0, 1, 2: the event is sent on tick 2
+    }
+    REQUIRE(game.sent().size() == 1);
+    CHECK(game.spawned().empty());
+    game.tick(); // tick 3: the rule answers
+    REQUIRE(game.spawned().size() == 1);
+    const ecs::Entity added = game.spawned().front();
+    CHECK(game.name(added) == "new");
+    CHECK(game.world().alive(old));
+    CHECK(game.now() == 4);
+
+    game.tick(); // tick 4
+    CHECK(game.state(added) == "a");
+    game.tick(); // tick 5: one tick after the scene entered
+    CHECK(game.state(added) == "b");
+    CHECK(game.state(old) == "a");
+
+    game.load(1); // entering again adds again, without the name
+    CHECK_FALSE(game.named(game.spawned().back()));
+}
+
+TEST_CASE("a late world catches up only a bounded number of steps") {
+    using namespace std::chrono_literals;
+    const std::chrono::steady_clock::time_point start{};
+    const auto next = runtime::next_step(start, start);
+    CHECK(next > start + 16ms);
+    CHECK(next < start + 17ms);
+    CHECK(runtime::next_step(start, start + 200ms) == next);
+    CHECK(runtime::next_step(start, start + 10s) == start + 10s);
+}
+
+TEST_CASE("creating and destroying within capacity does not allocate") {
+    // each entity lives one tick and its end creates the next one
+    runtime::Game game(script::load_script(R"(
+        register.component("t:c", { n = 1 })
+        register.machine("t:m", { initial = "a", states = {
+            a = { on = { ["t:never"] = "a" }, run = behavior.move {
+                value = "c.n", to = "c.n", speed = "c.n" }, done = "b" },
+            b = { emit = "t:gone", destroy = true },
+        }, with = { c = "t:c" } })
+        register.entity("t:e", { components = { ["t:c"] = { n = 1 } },
+            machine = "t:m" })
+        register.rule("t:again", { on = "t:gone", spawn = "t:e" })
+    )"),
+                       4);
+    game.spawn(0);
+    const long before = allocations;
+    int born = 0;
+    for (int i = 0; i < 1000; ++i) {
+        game.tick();
+        born += static_cast<int>(game.spawned().size());
+    }
+    const long after = allocations;
+    CHECK(born > 400);
+    CHECK(after == before);
+}
+
 TEST_CASE("ticks and events do not allocate, even after growth") {
     Door door(2);
     std::vector<ecs::Entity> others;

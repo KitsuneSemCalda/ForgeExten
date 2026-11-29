@@ -3,6 +3,7 @@
 #include "content/content.hpp"
 #include "ecs/world.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -12,6 +13,19 @@ namespace forgeexten::runtime {
 
 constexpr float fixed_step_seconds = 1.0f / 60.0f;
 
+// The most steps a late world runs back to back before giving up on the rest.
+constexpr int max_late_steps = 15;
+
+// When the next step is due, given when the last one was and the time now.
+std::chrono::steady_clock::time_point
+next_step(std::chrono::steady_clock::time_point last,
+          std::chrono::steady_clock::time_point now);
+
+struct SentEvent {
+    std::optional<ecs::Entity> target; // none: every entity
+    content::EventId event;
+};
+
 struct EmittedEvent {
     ecs::Entity entity;
     content::EventId event;
@@ -20,7 +34,8 @@ struct EmittedEvent {
 // A running game. Knows nothing about any particular kind of game.
 //
 // Entities act through their machines and tell the world by emitting events.
-// The world answers through its rules, which reach entities on the next tick.
+// The world answers through its rules on the next tick. The world has no end:
+// it only counts its steps.
 class Game {
   public:
     Game(content::Content content, std::uint32_t capacity);
@@ -29,17 +44,36 @@ class Game {
     // its machine.
     ecs::Entity spawn(std::size_t type);
 
+    // Adds content().scenes[scene] to the world: its entities now, and its
+    // events at their ticks, counted from now().
+    void load(std::size_t scene);
+
+    // How many ticks have run.
+    std::uint64_t now() const { return now_; }
+
     // An event from outside the game. The target, or every entity when there is
     // none, reacts at once; rules for the event act on the next tick.
     void send(content::EventId event,
               std::optional<ecs::Entity> target = std::nullopt);
 
-    // Advances one fixed step: delivers what the rules have for the events of
-    // the previous tick, runs the current states and then the systems.
+    // Advances one fixed step: sends the scene events that are due, applies
+    // the rules to the events of the previous tick, runs the current states and
+    // the systems, and last creates and destroys entities.
     void tick();
 
     // The name of the entity's current state, if it has a machine.
     std::optional<std::string_view> state(ecs::Entity entity);
+
+    // What happened during the last tick.
+    const std::vector<SentEvent> &sent() const { return sent_; } // by scenes
+    const std::vector<ecs::Entity> &spawned() const { return spawned_; }
+    const std::vector<ecs::Entity> &destroyed() const { return destroyed_; }
+
+    // The name a scene gave the entity, or its type's. Still valid for the
+    // entities in destroyed() until the next tick.
+    std::string_view name(ecs::Entity entity) const;
+    // Whether name() came from a scene, and so tells this entity apart.
+    bool named(ecs::Entity entity) const;
 
     ecs::World &world() { return world_; }
     const content::Content &content() const { return content_; }
@@ -61,6 +95,7 @@ class Game {
     void broadcast(std::size_t machine, content::EventId event,
                    std::span<const ecs::ComponentId> required);
     void queue(content::EventId event);
+    void apply_rules();
     bool run(const content::Behavior &behavior, ecs::Entity entity);
     void reserve_buffers();
 
@@ -74,6 +109,24 @@ class Game {
     std::vector<EmittedEvent> emitted_, emitting_;
     std::vector<char> logged_; // per entity and event: already in emitting_
     std::size_t emit_kinds_ = 0;
+
+    struct Name {
+        std::string_view text; // into content_
+        bool from_scene;
+    };
+    struct Due {
+        std::uint64_t tick;
+        SentEvent event;
+    };
+
+    std::uint64_t now_ = 0;
+    std::vector<Name> names_;  // per entity index
+    std::vector<char> loaded_; // per scene: has entered the world before
+    std::vector<Due> due_;     // scene events still to be sent
+    std::vector<SentEvent> sent_;
+    // what rules and states asked for, applied at the end of the tick
+    std::vector<std::size_t> spawns_, scenes_;
+    std::vector<ecs::Entity> doomed_, spawned_, destroyed_;
 };
 
 } // namespace forgeexten::runtime

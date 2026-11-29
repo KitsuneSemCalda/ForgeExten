@@ -1,7 +1,7 @@
 # 0004. Components, entities and systems described in Lua
 
 - Date: 2026-11-29
-- Status: approved, implemented and tested. Systems with events and the first behaviors were replaced by [ADR 0010](0010-machines-and-world-rules.md).
+- Status: approved, implemented and tested. Systems with events and the first behaviors were replaced by [ADR 0010](0010-machines-and-world-rules.md), and the length of a scene by [ADR 0011](0011-endless-world.md).
 - Replaces: "component types are fixed at compile time in C++" (ADR 0002) and the format of ADR 0003.
 
 ## Decision

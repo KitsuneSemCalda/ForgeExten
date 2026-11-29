@@ -66,7 +66,6 @@ register.entity("base:bell", {
 register.rule("base:opening_rings", { on = "base:opened", send = "base:ring", to = "base:bell" })
 
 register.scene("base:demo", {
-    ticks = 200,
     entities = {
         { name = "front", type = "base:door" },
         { name = "back", type = "base:door" },

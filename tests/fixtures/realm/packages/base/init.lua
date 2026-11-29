@@ -191,6 +191,16 @@ for _, pair in ipairs(pairs_of_villages) do
     end
 end
 
+register.machine("base:years", {
+    with = clock,
+    initial = "autumn",
+    states = {
+        autumn = { run = wait, done = "ending" },
+        ending = { emit = "base:first_snow", run = rewind, done = "autumn" },
+    },
+})
+register.entity("base:almanac", { components = { ["base:clock"] = { rate = 0.04 } }, machine = "base:years" })
+
 local entities = {}
 local function place(name)
     entities[#entities + 1] = { name = name, type = event(name) }
@@ -203,4 +213,45 @@ end
 for _, pair in ipairs(pairs_of_villages) do
     place(pair[1] .. "_" .. pair[2] .. "_envoys")
 end
-register.scene("base:realm", { ticks = 7200, entities = entities }) -- two minutes
+place("almanac")
+register.scene("base:realm", { entities = entities })
+
+-- caravans: a surplus sends food to the next village, then the caravan is gone
+for i, village in ipairs(villages) do
+    local v, w = village.name, villages[i % #villages + 1].name
+    register.machine(event(v .. "_trading"), {
+        with = { road = "base:road" },
+        initial = "travelling",
+        states = {
+            travelling = {
+                run = behavior.move { value = "road.done", to = "road.there", speed = "road.pace" },
+                done = "arrived",
+            },
+            arrived = { emit = event(v .. "_caravan_reaches_" .. w), destroy = true },
+        },
+    })
+    register.entity(event(v .. "_caravan"), {
+        components = { ["base:road"] = { pace = 0.4 } },
+        machine = event(v .. "_trading"),
+    })
+    register.rule(event(v .. "_sends_caravan"), { on = event(v .. "_surplus"), spawn = event(v .. "_caravan") })
+    rule(v .. "_trade_with_" .. w, v .. "_caravan_reaches_" .. w, w .. "_gets_loot", w .. "_granary")
+end
+
+-- winter: every so often the almanac pulls a scene in, and its frost, which
+-- burns full granaries, leaves by itself
+register.machine("base:cold", {
+    with = clock,
+    initial = "gathering",
+    states = {
+        gathering = { run = wait, done = "blizzard" },
+        blizzard = { emit = "base:blizzard", run = pass, done = "thaw" },
+        thaw = { emit = "base:thaw", destroy = true },
+    },
+})
+register.entity("base:frost", { components = { ["base:clock"] = { rate = 0.5 } }, machine = "base:cold" })
+register.scene("base:winter", { entities = { { name = "frost", type = "base:frost" } } })
+register.rule("base:winter_comes", { on = "base:first_snow", scene = "base:winter" })
+for _, village in ipairs(villages) do
+    rule(village.name .. "_freezes", "blizzard", village.name .. "_is_looted", village.name .. "_granary")
+end

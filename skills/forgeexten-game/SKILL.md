@@ -10,7 +10,8 @@ description: Create a ForgeExten game or mod and organize its packages - folder 
 ```sh
 ForgeExten new my_game      # a-z, 0-9 and _; refuses an existing path
 cd my_game
-ForgeExten run              # runs ./packages
+ForgeExten run              # runs ./packages until interrupted
+ForgeExten run --ticks 600  # runs 600 ticks at once and stops
 ```
 
 ```
@@ -53,4 +54,4 @@ Each package has its own Lua state: globals are not shared between packages. Onl
 
 ## Not available yet
 
-Models, textures, rendering, input and audio do not exist. A game today is a scripted scene that runs in the terminal. Do not create folders or formats for them.
+Models, textures, rendering, input and audio do not exist. A game today is a world of scripted scenes that runs in the terminal. Do not create folders or formats for them.

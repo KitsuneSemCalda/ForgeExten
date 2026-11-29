@@ -39,7 +39,7 @@ std::string rule(const std::string &body) {
 }
 
 std::string scene(const std::string &body) {
-    return "register.scene('t:s', { ticks = 1, " + body + " })";
+    return "register.scene('t:s', { " + body + " })";
 }
 
 std::string error_of(const std::string &script) {
@@ -65,7 +65,7 @@ TEST_CASE("registrations are copied into C++ values") {
         system_script("with = { c = 't:c' }, without = { 't:tag' }, run = " +
                       move) +
         rule("on = 't:done', send = 't:go', to = 't:e'") +
-        "register.scene('t:s', { ticks = 3, entities = { "
+        "register.scene('t:s', { entities = { "
         "{ name = 'a', type = 't:e' }, { name = 'b', type = 't:e' } }, "
         "events = { { tick = 2, name = 't:go', target = 'b' }, "
         "{ tick = 2, name = 't:go' } } })");
@@ -82,8 +82,9 @@ TEST_CASE("registrations are copied into C++ values") {
     CHECK(content.machines[0].states[1].transitions[0].target == 0u);
     CHECK(content.machines[0].states[1].done == 0u);
     CHECK(content.events[*content.machines[0].states[0].emit] == "t:done");
-    CHECK(content.events[content.rules[0].send] == "t:go");
-    CHECK(content.rules[0].to == 0);
+    const auto &send = std::get<content::SendAction>(content.rules[0].action);
+    CHECK(content.events[send.event] == "t:go");
+    CHECK(send.to == 0);
     CHECK(content.scenes[0].entities.size() == 2);
     CHECK(content.scenes[0].events[0].target == 1u);
     CHECK_FALSE(content.scenes[0].events[1].target.has_value());
@@ -157,7 +158,21 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {rule("send = 't:b', to = 't:e'"), ".on must be a string"},
         {rule("on = 't:a', send = 't:b', to = 't:e', x = 1"),
          "unknown key 'x'"},
-        {"register.scene('t:s', { ticks = 1.5, entities = {} })", "integer"},
+        {"register.scene('t:s', { ticks = 1, entities = {} })",
+         "unknown key 'ticks'"},
+        {scene("entities = {}, events = { { tick = 1.5, name = 't:go' } }"),
+         "integer"},
+        {rule("on = 't:a'"), "exactly one of"},
+        {entity("") + rule("on = 't:a', spawn = 't:e', scene = 't:s'"),
+         "exactly one of"},
+        {entity("") + rule("on = 't:a', spawn = 't:e', to = 't:e'"),
+         "only goes with send"},
+        {rule("on = 't:a', spawn = 't:no'"), "unknown entity"},
+        {rule("on = 't:a', scene = 't:no'"), "unknown scene"},
+        {state("destroy = 1"), "must be a boolean"},
+        {state("destroy = true, run = " + move), "has no on, run or done"},
+        {state("destroy = true, on = {}"), "has no on, run or done"},
+        {state("destroy = true"), "cannot be a destroy state"},
         {scene("entities = { 't:e' }"), "must be a table"},
         {scene("entities = { { name = 'a', type = 't:no' } }"),
          "unknown entity"},
