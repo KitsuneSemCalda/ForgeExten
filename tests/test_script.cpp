@@ -24,6 +24,10 @@ const std::string swing =
     "behavior.swing { value = 'c.n', closed = 'c.n', open = 'c.n', "
     "speed = 'c.n', opening = 'c.b', moving = 'c.b' }";
 
+std::string scene(const std::string &body) {
+    return "register.scene('t:s', { ticks = 1, " + body + " })";
+}
+
 std::string error_of(const std::string &script) {
     try {
         load_script(header + script);
@@ -40,8 +44,10 @@ TEST_CASE("registrations are copied into C++ values") {
         header + entity("['t:c'] = { n = 5, b = true }, ['t:tag'] = {}") +
         system_script("with = { c = 't:c' }, without = { 't:tag' }, run = " +
                       swing) +
-        "register.scene('t:s', { ticks = 3, entities = { 't:e', 't:e' }, "
-        "events = { { tick = 2, name = 't:go' } } })");
+        "register.scene('t:s', { ticks = 3, entities = { "
+        "{ name = 'a', type = 't:e' }, { name = 'b', type = 't:e' } }, "
+        "events = { { tick = 2, name = 't:go', target = 'b' }, "
+        "{ tick = 2, name = 't:go' } } })");
 
     REQUIRE(content.components.size() == 2);
     CHECK(content.components[0].fields[0].name == "b");
@@ -50,6 +56,8 @@ TEST_CASE("registrations are copied into C++ values") {
           std::vector<float>{1.0f, 5.0f});
     CHECK(content.systems[0].without == std::vector<ComponentId>{1});
     CHECK(content.scenes[0].entities.size() == 2);
+    CHECK(content.scenes[0].events[0].target == 1u);
+    CHECK_FALSE(content.scenes[0].events[1].target.has_value());
     CHECK(content.events[content.scenes[0].events[0].event] == "t:go");
 }
 
@@ -95,10 +103,18 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {system_script(with + "run = " + swing) + entity("['t:c'] = { n = 0 }"),
          "greater than zero"},
         {"register.scene('t:s', { ticks = 1.5, entities = {} })", "integer"},
-        {"register.scene('t:s', { ticks = 1, entities = { 't:no' } })",
+        {scene("entities = { 't:e' }"), "must be a table"},
+        {scene("entities = { { name = 'a', type = 't:no' } }"),
          "unknown entity"},
-        {"register.scene('t:s', { ticks = 1, entities = { x = 't:e' } })",
-         "must be a list"},
+        {scene("entities = { { type = 't:e' } }"), ".name must be a string"},
+        {scene("entities = { { name = 'A', type = 't:e' } }"), "must use a-z"},
+        {entity("") + scene("entities = { { name = 'a', type = 't:e' }, "
+                            "{ name = 'a', type = 't:e' } }"),
+         "used twice"},
+        {scene("entities = {}, events = { { tick = 0, name = 't:go', "
+               "target = 'a' } }"),
+         "unknown target"},
+        {scene("entities = { x = 1 }"), "must be a list"},
     };
     for (const auto &test : cases) {
         CAPTURE(test.script);

@@ -3,6 +3,7 @@
 
 #include <exception>
 #include <iostream>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -28,17 +29,24 @@ void print_state(Game &game, Entity entity) {
 
 void play(Game &game, const Scene &scene) {
     std::vector<Entity> entities;
-    for (const std::size_t type : scene.entities) {
-        entities.push_back(game.spawn(type));
+    for (const SceneEntity &entry : scene.entities) {
+        entities.push_back(game.spawn(entry.type));
     }
     for (std::uint32_t tick = 0; tick < scene.ticks; ++tick) {
         for (const SceneEvent &event : scene.events) {
             if (event.tick != tick) {
                 continue;
             }
+            std::optional<Entity> target;
+            if (event.target) {
+                target = entities[*event.target];
+            }
             std::cout << "tick " << tick << ": send "
-                      << game.content().events[event.event] << '\n';
-            game.send(event.event);
+                      << game.content().events[event.event] << " to "
+                      << (event.target ? scene.entities[*event.target].name
+                                       : "all")
+                      << '\n';
+            game.send(event.event, target);
             for (const Entity entity : entities) {
                 print_state(game, entity);
             }

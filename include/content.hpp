@@ -74,15 +74,21 @@ struct EntityType {
     std::vector<ComponentValues> components;
 };
 
+struct SceneEntity {
+    std::string name; // unique in the scene
+    std::size_t type; // index into Content::entities
+};
+
 struct SceneEvent {
     std::uint32_t tick;
     EventId event;
+    std::optional<std::uint32_t> target; // index into Scene::entities
 };
 
 struct Scene {
     std::string name;
     std::uint32_t ticks;
-    std::vector<std::size_t> entities; // indices into Content::entities
+    std::vector<SceneEntity> entities;
     std::vector<SceneEvent> events;
 };
 

@@ -55,11 +55,11 @@ Entity Game::spawn(std::size_t type) {
     return entity;
 }
 
-void Game::run(const System &system) {
+void Game::run(const System &system, std::optional<Entity> target) {
     std::visit(
-        [this, &system](const auto &behavior) {
+        [this, &system, target](const auto &behavior) {
             using Kind = std::decay_t<decltype(behavior)>;
-            world_.each(system.with, system.without, [&](Entity entity) {
+            const auto apply = [&](Entity entity) {
                 if constexpr (std::is_same_v<Kind, SwingBehavior>) {
                     float &moving = at(world_, entity, behavior.moving);
                     if (moving == 0.0f) {
@@ -96,7 +96,12 @@ void Game::run(const System &system) {
                     changes_.push_back({entity, behavior.component,
                                         std::is_same_v<Kind, AddBehavior>});
                 }
-            });
+            };
+            if (!target) {
+                world_.each(system.with, system.without, apply);
+            } else if (world_.matches(*target, system.with, system.without)) {
+                apply(*target);
+            }
         },
         system.behavior);
 }
@@ -114,10 +119,10 @@ void Game::apply_changes() {
     changes_.clear();
 }
 
-void Game::send(EventId event) {
+void Game::send(EventId event, std::optional<Entity> target) {
     for (const System &system : content_.systems) {
         if (system.on == event) {
-            run(system);
+            run(system, target);
         }
     }
     apply_changes();
@@ -127,7 +132,7 @@ void Game::tick() {
     emitted_.clear();
     for (const System &system : content_.systems) {
         if (!system.on) {
-            run(system);
+            run(system, std::nullopt);
         }
     }
     apply_changes();

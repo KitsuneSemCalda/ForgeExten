@@ -50,6 +50,12 @@ class World {
         return sets_[component].value(entity.index, field);
     }
 
+    // True for a live entity with all of `with` and none of `without`.
+    bool matches(Entity entity, std::span<const ComponentId> with,
+                 std::span<const ComponentId> without) const {
+        return alive(entity) && has_all(entity.index, with, without);
+    }
+
     // Calls fn(entity) for every entity that has all components in `with`,
     // which must not be empty, and none in `without`. fn must not create,
     // destroy, add or remove.
@@ -66,14 +72,7 @@ class World {
         ++iterating_;
         for (std::uint32_t i = 0, n = set(driver).size(); i < n; ++i) {
             const std::uint32_t index = set(driver).owner_at(i);
-            bool matches = true;
-            for (const ComponentId id : with) {
-                matches = matches && set(id).contains(index);
-            }
-            for (const ComponentId id : without) {
-                matches = matches && !set(id).contains(index);
-            }
-            if (matches) {
+            if (has_all(index, with, without)) {
                 fn(Entity{index, generations_[index]});
             }
         }
@@ -84,6 +83,18 @@ class World {
     const SparseSet &set(ComponentId component) const {
         VERIFY(component < sets_.size());
         return sets_[component];
+    }
+
+    bool has_all(std::uint32_t index, std::span<const ComponentId> with,
+                 std::span<const ComponentId> without) const {
+        bool result = true;
+        for (const ComponentId id : with) {
+            result = result && set(id).contains(index);
+        }
+        for (const ComponentId id : without) {
+            result = result && !set(id).contains(index);
+        }
+        return result;
     }
 
     void reserve(std::uint32_t new_capacity);

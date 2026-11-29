@@ -136,6 +136,31 @@ TEST_CASE("events leave entities without the required components alone") {
     CHECK_FALSE(game.world().has(thing, 0));
 }
 
+TEST_CASE("a targeted event reaches only its target") {
+    Door door;
+    const Entity other = door.game.spawn(0);
+    const auto moving = [&](Entity entity) {
+        const ComponentType &type = door.game.content().components[door.swing];
+        const std::size_t field = find_named(type.fields, "moving").value();
+        return door.game.world().value(entity, door.swing, field) != 0.0f;
+    };
+    door.game.send(door.interact, other);
+    CHECK(moving(other));
+    CHECK_FALSE(moving(door.entity));
+
+    door.game.send(door.lock_event, door.entity);
+    CHECK(door.game.world().has(door.entity, door.lock));
+    CHECK_FALSE(door.game.world().has(other, door.lock));
+
+    door.game.send(door.interact, door.entity); // the system excludes locked
+    CHECK_FALSE(moving(door.entity));
+
+    REQUIRE(door.game.world().destroy(other));
+    const Entity reused = door.game.spawn(0);
+    door.game.send(door.interact, other); // stale handle
+    CHECK_FALSE(moving(reused));
+}
+
 TEST_CASE("systems run in registration order") {
     const char *header = R"(
         register.component("t:flag", { on = false })
@@ -172,6 +197,8 @@ TEST_CASE("ticks and events do not allocate, even after growth") {
     }
     door.game.send(door.lock_event);
     door.game.send(door.unlock);
+    door.game.send(door.lock_event, door.entity);
+    door.game.send(door.unlock, door.entity);
     for (const Entity entity : others) {
         door.game.world().destroy(entity).value();
     }

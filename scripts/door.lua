@@ -45,12 +45,16 @@ register.system("base:swing_motion", {
 
 register.scene("base:demo", {
     ticks = 200,
-    entities = { "base:door" },
+    entities = {
+        { name = "front", type = "base:door" },
+        { name = "back", type = "base:door" },
+    },
+    -- without a target, an event reaches every entity a system accepts
     events = {
-        { tick = 0, name = "base:interact" },
+        { tick = 0, name = "base:interact", target = "front" },
         { tick = 60, name = "base:interact" },
-        { tick = 70, name = "base:lock" },
-        { tick = 130, name = "base:interact" }, -- ignored: locked
+        { tick = 70, name = "base:lock", target = "front" },
+        { tick = 130, name = "base:interact", target = "front" }, -- ignored: locked
         { tick = 140, name = "base:unlock" },
     },
 })

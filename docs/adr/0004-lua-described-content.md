@@ -14,7 +14,8 @@
 - Adding and removing components is applied after all systems of the tick or event have run.
 - Emitted events are reported by the tick. They do not trigger systems.
 - A component is a sparse set with one float column per field. Field types are number and boolean.
-- A scene lists the entities to create and the events to send, standing in for player input.
+- A scene lists the entities to create, each with a name unique in the scene, and the events to send, standing in for player input.
+- An event may name a `target`; without one it reaches every entity a system accepts. A target that does not match the system is ignored.
 - A component, and an entity, must be registered before it is referred to.
 - Names are `namespace:name`. Unknown keys and wrong types stop the boot. `speed` fields used by `swing` must be greater than zero at boot.
 

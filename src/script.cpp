@@ -239,23 +239,46 @@ class Loader {
         const Table table = read_table(definition, name);
         reject_unknown_keys(table, name, {"ticks", "entities", "events"});
         result.ticks = read_ticks(take(table, "ticks"), name + ".ticks");
-        for (const auto &value :
-             read_list(take(table, "entities"), name + ".entities")) {
-            const std::string entity = read_string(value, name + ".entities");
-            const auto index = find_named(content.entities, entity);
-            if (!index) {
-                fail(name + ".entities: unknown entity '" + entity + "'");
+        const std::string entities = name + ".entities";
+        for (const auto &value : read_list(take(table, "entities"), entities)) {
+            const Table entry = read_table(value, entities);
+            reject_unknown_keys(entry, entities, {"name", "type"});
+            const std::string local =
+                read_string(take(entry, "name"), entities + ".name");
+            if (!is_identifier(local)) {
+                fail(entities + ".name '" + local +
+                     "' must use a-z, 0-9 and _");
             }
-            result.entities.push_back(*index);
+            if (find_named(result.entities, local)) {
+                fail(entities + ": name '" + local + "' is used twice");
+            }
+            const std::string type =
+                read_string(take(entry, "type"), entities + ".type");
+            const auto index = find_named(content.entities, type);
+            if (!index) {
+                fail(entities + ": unknown entity '" + type + "'");
+            }
+            result.entities.push_back({local, *index});
         }
         if (const auto events = take(table, "events"); !is_nil(events)) {
             const std::string what = name + ".events";
             for (const auto &value : read_list(events, what)) {
                 const Table entry = read_table(value, what);
-                reject_unknown_keys(entry, what, {"tick", "name"});
-                result.events.push_back(
-                    {read_ticks(take(entry, "tick"), what + ".tick"),
-                     event_id(read_name(take(entry, "name"), what + ".name"))});
+                reject_unknown_keys(entry, what, {"tick", "name", "target"});
+                SceneEvent event{
+                    read_ticks(take(entry, "tick"), what + ".tick"),
+                    event_id(read_name(take(entry, "name"), what + ".name")),
+                    std::nullopt};
+                if (const auto target = take(entry, "target");
+                    !is_nil(target)) {
+                    const std::string local =
+                        read_string(target, what + ".target");
+                    event.target = find_named(result.entities, local);
+                    if (!event.target) {
+                        fail(what + ": unknown target '" + local + "'");
+                    }
+                }
+                result.events.push_back(event);
             }
         }
         content.scenes.push_back(std::move(result));
