@@ -7,7 +7,7 @@ Before starting any task, match the request against the tables below. If a row a
 - Use the smallest set that covers the task. If more than one row fits, prefer the most specific.
 - If none fits, work without a skill.
 - If a skill does not exist in your environment, say so and continue without it.
-- Loading a skill does not widen the request: an audit stays read-only, and commit, push, merge and publishing still require the user to ask.
+- Loading a skill does not widen the request: an audit stays read-only, and push, merge and publishing still require the user to ask. Commits follow [Commits](#commits).
 
 ### Automatic
 
@@ -55,14 +55,92 @@ The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:
 
 Lua scripts are loaded at boot to register content and compose behaviors. During gameplay, behaviors run in C++ without consulting the scripts.
 
+## Coding rules
+
+### Language and naming
+
+- Write identifiers, comments, error messages and commit messages in English.
+- Use `PascalCase` for types and `snake_case` for functions, variables and file names. Private data members end in `_`.
+
+### Data-oriented design
+
+- Describe objects as entities, components and systems (ECS), and lay them out for data-oriented execution (DOD).
+- Components hold data only. Systems are free functions that process them in batches.
+- No virtual calls or per-entity allocation in the game loop.
+
+### Game loop limits (JPL style)
+
+- Reserve capacity at boot and do not allocate after it. The one exception: if entity creation exceeds the reserved capacity, grow the storage and log a warning.
+- Every loop has a fixed upper bound, except the main game loop itself.
+- No recursion.
+
+### Errors
+
+- Exceptions are allowed during boot, for example for an invalid Lua script.
+- No exceptions are thrown inside the game loop.
+
+### Verification
+
+A task is done only when all of these pass:
+
+- The project's code builds with `-Wall -Wextra -Wpedantic -Werror`.
+- `xmake test` passes. Every new behavior has a test, written with doctest.
+- Tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer.
+- C++ code is formatted with `clang-format`, using the `.clang-format` file in the repository.
+
+Warnings are enforced by `xmake.lua`. Tests, sanitizers and formatting run through the commands in [Layout and commands](#layout-and-commands).
+
+### Commits
+
+- Use Conventional Commits, for example `feat(ecs): add sparse set`.
+- Commit without being asked once a task passes [Verification](#verification). Push and merge only when the user asks.
+- Do not add AI attribution to commits: no `Co-authored-by`, `Assisted-by` or similar lines.
+
+## Research before decisions
+
+Research every technical decision before confirming it as the best choice, including decisions the user suggests. A technical decision is a choice between viable alternatives that affects the code, build or formats. Use the `skeptical-research` skill.
+
+The research must deliver:
+
+- **Alternatives:** at least one real alternative, including keeping what exists or doing nothing.
+- **Primary sources:** documentation, headers or code of comparable projects, with links.
+- **Prototype or measurement:** for performance or feasibility claims, run a spike on this machine and state what it does not cover.
+- **Revisit condition:** what would reopen the decision. Once it is written and the points above are met, stop researching.
+
+If the evidence contradicts the suggested option, say so. The user makes the final call.
+
+### Records
+
+- Write one short ADR per decision in `docs/adr/`, numbered, in English.
+- Add a summary in Portuguese to Inkdrop, in the same notebook as the "Forge Exten" note.
+- Mark what is true of each decision: planned, implemented, tested or measured. Never describe a planned item as if it existed.
+
+## Working with AI agents
+
+### Autonomy
+
+- Make small, clear changes directly.
+- Before changing a public API, the architecture, a dependency or a file format, present a plan and wait for approval.
+
+### Conduct
+
+- Do only what was asked. Do not add refactors, abstractions or dependencies on your own.
+- Before using a sol2, Vulkan-Hpp or xmake API, check it in the documentation or headers of the installed version.
+- Report what you ran, what failed and what you did not test.
+- Never delete, skip or weaken a test or a warning to make verification pass.
+
 ## Layout and commands
 
-The xmake project is in `ForgeExten/`. Run commands from inside that directory:
+The xmake project is at the repository root. Sources are in `src/`, tests in `tests/` and decision records in `docs/adr/`.
 
 ```sh
-cd ForgeExten
-xmake                  # build
-xmake run ForgeExten   # run
+xmake f -m debug                    # configure
+xmake                               # build
+xmake run ForgeExten                # run
+xmake test                          # build and run tests
+xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
+xmake f -c -m debug                 # disable them again
+clang-format --dry-run -Werror src/*.cpp tests/*.cpp
 ```
 
-Current state: only the initial xmake template. C++23, Lua, sol2 and Vulkan-Hpp are not configured in `xmake.lua` yet.
+Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). The program only prints a greeting. Vulkan-Hpp is not configured yet.
