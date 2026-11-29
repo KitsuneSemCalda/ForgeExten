@@ -4,6 +4,7 @@
 --   an army on the road leaves its walls empty;
 --   a repelled raid ends in a truce, a successful one in a grudge.
 -- The scene sends no event: the history comes out of these.
+-- The people who carry these out are in npcs.lua.
 
 -- Each village differs only in how fast it farms and eats.
 -- x and z say where it stands on the map, in meters.
@@ -15,7 +16,7 @@ local villages = {
 
 register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2 })
 register.component("base:clock", { now = 0, zero = 0, full = 1, rate = 1, at_once = 1000000 })
-register.component("base:road", { done = 0, there = 1, back = 0, pace = 0.7 })
+register.component("base:road", { done = 0, there = 1, back = 0, pace = 0.5 })
 
 local store = { store = "base:store" }
 local clock = { clock = "base:clock" }
@@ -58,35 +59,30 @@ end
 for _, village in ipairs(villages) do
     local v = village.name
 
-    -- economy
-    local lean = {
-        [event(v .. "_gets_loot")] = "rich",
-    }
+    -- economy: the fields only yield while someone tends them
+    local idle, tended = event(v .. "_fields_idle"), event(v .. "_fields_tended")
+    local loot, looted = event(v .. "_gets_loot"), event(v .. "_is_looted")
+    local farm = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" }
+    local eat = behavior.move { value = "store.food", to = "store.empty", speed = "store.eat" }
+    local burn = behavior.move { value = "store.food", to = "store.empty", speed = "store.spoil" }
+    local lean = { [loot] = "rich", [idle] = "stalled" }
+    local full = { [looted] = "burning", [idle] = "rich_untended" }
+    local bare = { [loot] = "gift_untended", [tended] = "farming" }
+    local spare = { [looted] = "burning_untended", [tended] = "rich_again" }
     register.machine(event(v .. "_economy"), {
         with = store,
         initial = "farming",
         states = {
-            farming = {
-                run = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" },
-                done = "rich",
-                on = lean,
-            },
-            rich = {
-                emit = event(v .. "_surplus"),
-                run = behavior.move { value = "store.food", to = "store.empty", speed = "store.eat" },
-                done = "hungry",
-                on = { [event(v .. "_is_looted")] = "burning" },
-            },
-            hungry = {
-                emit = event(v .. "_hungry"),
-                run = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" },
-                done = "rich",
-                on = lean,
-            },
-            burning = {
-                run = behavior.move { value = "store.food", to = "store.empty", speed = "store.spoil" },
-                done = "hungry",
-            },
+            farming = { run = farm, done = "rich", on = lean },
+            rich = { emit = event(v .. "_surplus"), run = eat, done = "hungry", on = full },
+            rich_again = { run = eat, done = "hungry", on = full },
+            hungry = { emit = event(v .. "_hungry"), run = farm, done = "rich", on = lean },
+            burning = { run = burn, done = "hungry", on = { [idle] = "burning_untended" } },
+            stalled = { on = bare },
+            famine = { emit = event(v .. "_hungry"), on = bare },
+            rich_untended = { run = eat, done = "famine", on = spare },
+            gift_untended = { emit = event(v .. "_surplus"), run = eat, done = "famine", on = spare },
+            burning_untended = { run = burn, done = "famine", on = { [tended] = "burning" } },
         },
     })
 
@@ -153,7 +149,10 @@ for _, pair in ipairs(pairs_of_villages) do
     local id = a .. "_" .. b
     local states = {
         neutral = {
-            on = { [event(a .. "_hungry")] = a .. "_raids", [event(b .. "_hungry")] = b .. "_raids" },
+            on = {
+                [event(a .. "_declares_war")] = a .. "_raids",
+                [event(b .. "_declares_war")] = b .. "_raids",
+            },
         },
     }
     for _, side in ipairs({ { a, b }, { b, a } }) do
@@ -207,7 +206,7 @@ for _, pair in ipairs(pairs_of_villages) do
         local id = from .. "_" .. to
         rule(id .. "_news_hunger", from .. "_hungry", from .. "_hungry", envoys)
         rule(id .. "_news_surplus", from .. "_surplus", from .. "_surplus", envoys)
-        rule(id .. "_march", from .. "_march_on_" .. to, from .. "_march_on_" .. to, from .. "_soldiers")
+        rule(id .. "_news_war", from .. "_declares_war", from .. "_declares_war", envoys)
         rule(id .. "_news_repelled", to .. "_repels_" .. from, to .. "_repels_" .. from, envoys)
         rule(id .. "_news_looted", from .. "_loots_" .. to, from .. "_loots_" .. to, envoys)
     end
@@ -226,6 +225,12 @@ register.entity("base:almanac", {
     machine = "base:years",
 })
 
+-- what npcs.lua needs from here; it adds to `people`
+realm = {
+    villages = villages, event = event, rule = rule, timed = timed,
+    rewind = rewind, wait = wait, pass = pass, people = {},
+}
+
 local entities = {}
 local function place(name)
     entities[#entities + 1] = { name = name, type = event(name) }
@@ -239,7 +244,6 @@ for _, pair in ipairs(pairs_of_villages) do
     place(pair[1] .. "_" .. pair[2] .. "_envoys")
 end
 place("almanac")
-register.scene("base:realm", { entities = entities })
 
 -- caravans: a surplus sends food to the next village, then the caravan is gone.
 -- The systems below walk it there while its machine counts the road.
@@ -274,9 +278,14 @@ for i, village in ipairs(villages) do
         machine = event(v .. "_trading"),
         look = event("caravan_" .. v),
     })
-    register.rule(event(v .. "_sends_caravan"), { on = event(v .. "_surplus"), spawn = event(v .. "_caravan") })
     rule(v .. "_trade_with_" .. w, v .. "_caravan_reaches_" .. w, w .. "_gets_loot", w .. "_granary")
 end
+
+include("npcs.lua")
+for _, name in ipairs(realm.people) do
+    place(name)
+end
+register.scene("base:realm", { entities = entities })
 
 -- winter: every so often the almanac pulls a scene in, and its frost, which
 -- burns full granaries, leaves by itself

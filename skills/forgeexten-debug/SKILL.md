@@ -31,7 +31,7 @@ Check in this order, using the log:
 1. `no scene is registered`: add `register.scene`.
 2. Another package registered a scene first; only the first one starts the world, the others need a rule with `scene`.
 3. The scene's events: `tick` counts from when the scene entered, and `name` must appear in a state's `on` or in a rule's `on`. A misspelled event name is not an error, it is just an event nobody handles.
-4. The entity has a `machine`, and its **current** state lists the event.
+4. The entity has a `machine`, and its **current** state lists the event. A `when` that holds may have left that state already; a state that never leaves through `when` may be comparing with `at_least` where it needs `at_most`, or the first entry that holds is not the one expected.
 5. For movement: only the current state's `run`, or a system, moves values.
 6. The run was too short: raise `--ticks` (60 per second).
 7. An entity should react to another: that needs a `register.rule`; emitted events do not reach entities by themselves. `to` is the entity type.

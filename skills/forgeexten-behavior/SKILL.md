@@ -9,7 +9,7 @@ Lua only describes content. A new kind of action needs C++ in the engine reposit
 
 ## 1. Make sure it is needed
 
-Try composing machine states, `done`, `emit`, world rules and `move` first.
+Try composing machine states, `when`, `done`, `emit`, world rules and `move` first.
 
 ## 2. Specify it, then ask
 

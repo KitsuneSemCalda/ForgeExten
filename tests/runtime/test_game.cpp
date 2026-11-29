@@ -446,3 +446,74 @@ TEST_CASE("ticks and events do not allocate, even after growth") {
     CHECK(events == 6);
     CHECK(after == before);
 }
+
+namespace {
+
+// A counter that climbs by one a tick, in a machine with conditions.
+content::Content counter(const std::string &states, int start = 0) {
+    return script::load_script(
+        "register.component('t:v', { n = " + std::to_string(start) +
+        ", two = 2, five = 5, far = 100, rate = 60 })"
+        "register.machine('t:m', { with = { v = 't:v' }, initial = 'a', "
+        "states = " +
+        states +
+        " }) register.entity('t:e', { components = { ['t:v'] = {} }, "
+        "machine = 't:m' })");
+}
+
+const std::string climb =
+    "run = behavior.move { value = 'v.n', to = 'v.far', speed = 'v.rate' }";
+
+} // namespace
+
+TEST_CASE("a condition is checked before run, and its bound is inclusive") {
+    runtime::Game game(
+        counter("{ a = { " + climb +
+                ", when = { { value = 'v.n', at_least = 'v.two', to = 'b' } } "
+                "}, b = {} }"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    game.tick(); // n reaches 2 after the conditions were looked at
+    CHECK(game.state(entity) == "a");
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    CHECK(game.world().value(entity, 0, 2) == 2.0f); // n: run did not happen
+}
+
+TEST_CASE("the first condition that holds wins, one transition per tick") {
+    runtime::Game game(
+        counter("{ a = { when = { "
+                "{ value = 'v.n', at_least = 'v.five', to = 'c' }, "
+                "{ value = 'v.n', at_most = 'v.two', to = 'b' }, "
+                "{ value = 'v.n', at_most = 'v.five', to = 'c' } } }, "
+                "b = { when = { "
+                "{ value = 'v.n', at_most = 'v.two', to = 'c' } } }, "
+                "c = {} }",
+                2),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    game.tick();
+    CHECK(game.state(entity) == "c");
+}
+
+TEST_CASE("conditions that lead to each other do not allocate or run away") {
+    runtime::Game game(
+        counter("{ a = { emit = 't:a', when = { "
+                "{ value = 'v.n', at_most = 'v.two', to = 'b' } } }, "
+                "b = { emit = 't:b', when = { "
+                "{ value = 'v.n', at_most = 'v.two', to = 'a' } } } }"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    const long before = allocations;
+    for (int i = 0; i < 100; ++i) {
+        game.tick();
+    }
+    const long after = allocations;
+    CHECK(after == before);
+    CHECK(game.emitted().size() == 1);
+    CHECK(game.state(entity) == "b");
+}

@@ -1,4 +1,5 @@
 #include "script/detail/loader.hpp"
+#include "script/detail/behaviors.hpp"
 #include "script/detail/packages.hpp"
 #include "script/detail/sandbox.hpp"
 
@@ -152,7 +153,7 @@ void Loader::machine(const sol::object &name_value,
         if (!is_identifier(state)) {
             fail(name + ".states: '" + state + "' must use a-z, 0-9 and _");
         }
-        result.states.push_back({state, {}, {}, {}, {}, false});
+        result.states.push_back({state, {}, {}, {}, {}, false, {}});
     }
     const auto state_id = [&](const sol::object &value,
                               const std::string &what) {
@@ -169,13 +170,15 @@ void Loader::machine(const sol::object &name_value,
         const std::string what = name + "." + state.name;
         const Table body = read_table(take(states, state.name), what);
         reject_unknown_keys(body, what,
-                            {"on", "run", "done", "emit", "destroy"});
+                            {"on", "when", "run", "done", "emit", "destroy"});
         if (const auto destroy = take(body, "destroy"); !is_nil(destroy)) {
             state.destroy = read_value(destroy, content::FieldType::boolean,
                                        what + ".destroy") != 0.0f;
             if (state.destroy &&
-                !(is_nil(take(body, "on")) && is_nil(take(body, "run")))) {
-                fail(what + ": a destroy state has no on, run or done");
+                !(is_nil(take(body, "on")) && is_nil(take(body, "when")) &&
+                  is_nil(take(body, "run")))) {
+                fail(what +
+                     ": a destroy state has no on, run or done, nor when");
             }
         }
         if (const auto on = take(body, "on"); !is_nil(on)) {
@@ -184,6 +187,36 @@ void Loader::machine(const sol::object &name_value,
                 check_name(event, where);
                 state.transitions.push_back(
                     {event_id(event), state_id(target, where + "." + event)});
+            }
+        }
+        if (const auto when = take(body, "when"); !is_nil(when)) {
+            const std::string where = what + ".when";
+            for (const auto &item : read_list(when, where)) {
+                const Table entry = read_table(item, where);
+                reject_unknown_keys(entry, where,
+                                    {"value", "at_least", "at_most", "to"});
+                const auto at_least = take(entry, "at_least");
+                const auto at_most = take(entry, "at_most");
+                if (is_nil(at_least) == is_nil(at_most)) {
+                    fail(where + " needs exactly one of at_least and at_most");
+                }
+                const bool least = !is_nil(at_least);
+                const char *bound = least ? "at_least" : "at_most";
+                // the same "alias.field" references as a behavior's arguments
+                BehaviorCall fields{"when", {}};
+                for (const char *key : {"value", bound}) {
+                    if (const auto text = take(entry, key); !is_nil(text)) {
+                        fields.arguments.emplace(
+                            key, read_string(text, where + "." + key));
+                    }
+                }
+                const auto ref = [&](const char *key) {
+                    return field_ref(fields, key, content::FieldType::number,
+                                     aliases, where);
+                };
+                state.when.push_back(
+                    {ref("value"), ref(bound), least,
+                     state_id(take(entry, "to"), where + ".to")});
             }
         }
         if (const auto run = take(body, "run"); !is_nil(run)) {

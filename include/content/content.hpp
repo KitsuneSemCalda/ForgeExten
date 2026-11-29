@@ -59,6 +59,13 @@ struct Transition {
     StateId target;
 };
 
+// Holds while `value` is at least, or at most, `bound`.
+struct Condition {
+    FieldRef value, bound;
+    bool at_least; // otherwise at most
+    StateId target;
+};
+
 struct State {
     std::string name;
     std::vector<Transition> transitions;
@@ -66,6 +73,8 @@ struct State {
     std::optional<StateId> done; // entered when `run` is done
     std::optional<EventId> emit; // emitted when a transition enters it
     bool destroy = false;        // the entity ceases to exist after this tick
+    // checked every tick, before `run`; the first that holds is taken
+    std::vector<Condition> when = {};
 };
 
 // How the entities of a type react: one state at a time.

@@ -40,6 +40,13 @@ bool apply(ecs::World &world, ecs::Entity entity,
     return true;
 }
 
+bool holds(ecs::World &world, ecs::Entity entity,
+           const content::Condition &condition) {
+    const float value = at(world, entity, condition.value);
+    const float bound = at(world, entity, condition.bound);
+    return condition.at_least ? value >= bound : value <= bound;
+}
+
 } // namespace
 
 std::chrono::steady_clock::time_point
@@ -312,6 +319,12 @@ void Game::tick() {
             const auto id = static_cast<content::StateId>(
                 world_.value(entity, state_component(m), 0));
             const content::State &state = machine.states[id];
+            for (const content::Condition &condition : state.when) {
+                if (holds(world_, entity, condition)) {
+                    enter(m, entity, condition.target);
+                    return;
+                }
+            }
             if (state.run && run(*state.run, entity) && state.done) {
                 enter(m, entity, *state.done);
             }

@@ -85,6 +85,38 @@ register.scene("demo:start", {
 
 Replace `demo` with the package name.
 
+## Deciding by values
+
+A system changes needs in every state; `when` reads them and picks what to do. The first entry matters most.
+
+```lua
+register.component("demo:thirst", { value = 0, zero = 0, max = 100, rate = 5, thirsty = 60, drinking = 80 })
+
+register.machine("demo:villager_life", {
+    with = { thirst = "demo:thirst" },
+    initial = "idle",
+    states = {
+        idle = { when = { { value = "thirst.value", at_least = "thirst.thirsty", to = "drinking" } } },
+        drinking = {
+            run = behavior.move { value = "thirst.value", to = "thirst.zero", speed = "thirst.drinking" },
+            done = "idle",
+        },
+    },
+})
+
+register.system("demo:grow_thirst", {
+    with = { thirst = "demo:thirst" },
+    run = behavior.move { value = "thirst.value", to = "thirst.max", speed = "thirst.rate" },
+})
+
+register.entity("demo:ana", {
+    components = { ["demo:thirst"] = { value = 30 } },
+    machine = "demo:villager_life",
+})
+```
+
+To give each character values of its own, register one type per character (`demo:ana`, `demo:bento`) and let them share machines. A machine that must announce who it is needs to be its own, since rules address types.
+
 ## Rules of registration
 
 - Names are `namespace:name` using `a-z`, `0-9` and `_`. A package registers only in its own namespace, and each name once.
@@ -92,9 +124,10 @@ Replace `demo` with the package name.
 - `register.component(name, fields)`: each field is a number or a boolean, and the value given is its default. `{}` makes a tag. There are no strings, vectors or tables as fields.
 - `register.machine(name, { with, initial, states })`:
   - `with` (optional) maps an alias to a component; behaviors refer to fields as `"alias.field"`. An entity using the machine must have these components.
-  - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, run, done, emit, destroy }`, all optional.
-  - `destroy = true`: the entity emits `emit`, if any, and ceases to exist at the end of the tick. Such a state has no `on`, `run` or `done`, and cannot be `initial`.
+  - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, when, run, done, emit, destroy }`, all optional.
+  - `destroy = true`: the entity emits `emit`, if any, and ceases to exist at the end of the tick. Such a state has no `on`, `when`, `run` or `done`, and cannot be `initial`.
   - `on` maps an event name to the next state. A state ignores events it does not list.
+  - `when` is a list of `{ value, at_least | at_most, to }`, so that field values choose the next state. `value` and the bound are `"alias.field"` number fields (a constant needs a field of its own), and both comparisons include the bound. They are checked every tick, before `run`, in the order written; the first that holds is taken. One comparison per entry: chain two states for "and".
   - `run` is a behavior executed every tick while in the state. `done` (needs `run`) is the state entered when the behavior finishes.
   - `emit` is an event emitted **every time** a transition enters the state. The initial state does not emit at spawn. If returning to a place must not announce it again, use a separate state without `emit`.
 - `register.entity(name, { components = { [component] = { field = value } }, machine = name })`. `machine` is optional, one per entity.
@@ -119,7 +152,7 @@ Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
 
 ## Order inside a tick
 
-Scene events that are due are applied first. Then rules answer the previous tick, states run (one transition per entity per event or `done`), systems run, and last entities are created and destroyed. What was emitted reaches the rules on the next tick; the same event emitted by several entities in one tick reaches them once, so it spawns one entity.
+Scene events that are due are applied first. Then rules answer the previous tick, states run (conditions, then `run`; one transition per entity per event, condition or `done`), systems run, and last entities are created and destroyed. What was emitted reaches the rules on the next tick; the same event emitted by several entities in one tick reaches them once, so it spawns one entity.
 
 ## Behaviors
 
