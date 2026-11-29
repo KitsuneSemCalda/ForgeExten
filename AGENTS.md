@@ -149,6 +149,7 @@ The xmake project is at the repository root. Headers are in `include/<module>/`,
 xmake f -m debug                    # configure
 xmake                               # build
 xmake run ForgeExten run tests/fixtures/door/packages   # run the door demo
+xmake run ForgeExten run tests/fixtures/village/packages # run the village demo
 xmake install -o ~/.local           # install the executable
 xmake test                          # build and run tests
 xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
