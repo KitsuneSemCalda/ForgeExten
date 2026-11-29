@@ -140,7 +140,7 @@ xmake run ForgeExten                # run
 xmake test                          # build and run tests
 xmake f -c -m debug --sanitize=y    # enable ASan and UBSan, then run xmake test
 xmake f -c -m debug                 # disable them again
-clang-format --dry-run -Werror src/*.cpp tests/*.cpp
+clang-format --dry-run -Werror src/*.cpp src/*.hpp tests/*.cpp
 ```
 
-Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). The program only prints a greeting. Vulkan-Hpp is not configured yet.
+Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), `register.entity` ([ADR 0003](docs/adr/0003-register-entity-format.md)) and a door demo in the terminal. Vulkan-Hpp is not configured yet.
