@@ -2,6 +2,12 @@
 
 #include "ecs/world.hpp"
 
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+
+#include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace forgeexten;
@@ -59,6 +65,21 @@ TEST_CASE("exceeding the capacity grows the world and keeps its content") {
     for (int i = 0; i < 5; ++i) {
         CHECK(world.value(entities[i], a, 0) == static_cast<float>(i));
     }
+}
+
+TEST_CASE("growing logs one warning") {
+    std::ostringstream output;
+    const std::shared_ptr<spdlog::logger> previous = spdlog::default_logger();
+    spdlog::set_default_logger(std::make_shared<spdlog::logger>(
+        "test", std::make_shared<spdlog::sinks::ostream_sink_mt>(output)));
+    ecs::World world(field_counts, 1);
+    world.create();
+    CHECK(output.str().empty());
+    world.create();
+    spdlog::set_default_logger(previous);
+
+    CHECK(output.str().find("[warning] entity capacity 1 exceeded, growing "
+                            "to 2") != std::string::npos);
 }
 
 TEST_CASE("each honours the required and the excluded components") {

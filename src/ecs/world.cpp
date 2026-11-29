@@ -1,6 +1,6 @@
 #include "ecs/world.hpp"
 
-#include <cstdio>
+#include <spdlog/spdlog.h>
 
 namespace forgeexten::ecs {
 
@@ -19,9 +19,8 @@ Entity World::create() {
     if (free_.empty()) {
         const std::uint32_t grown = capacity() * 2;
         VERIFY(grown > capacity());
-        std::fprintf(stderr,
-                     "warning: entity capacity %u exceeded, growing to %u\n",
-                     capacity(), grown);
+        spdlog::warn("entity capacity {} exceeded, growing to {}", capacity(),
+                     grown);
         reserve(grown);
     }
     const std::uint32_t index = free_.back();

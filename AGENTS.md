@@ -52,6 +52,7 @@ The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:
 - C++23 and Lua, integrated through sol2 (`sol.hpp`).
 - Vulkan-Hpp as the default renderer.
 - Built with xmake.
+- spdlog for logging ([ADR 0008](docs/adr/0008-logging.md)).
 
 Lua scripts are loaded at boot to register content and compose behaviors. During gameplay, behaviors run in C++ without consulting the scripts.
 
@@ -61,6 +62,11 @@ Lua scripts are loaded at boot to register content and compose behaviors. During
 
 - Write identifiers, comments, error messages and commit messages in English.
 - Use `PascalCase` for types and `snake_case` for functions, variables and file names. Private data members end in `_`.
+
+### Logging
+
+- Log through spdlog, not `printf` or `std::cout`. `AK` is the exception: it uses only the standard library.
+- Keep messages written inside the game loop short; spdlog allocates for long ones.
 
 ### Data-oriented design
 

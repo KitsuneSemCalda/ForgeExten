@@ -1,9 +1,12 @@
 #include "runtime/game.hpp"
 #include "script/script.hpp"
 
+#include <spdlog/spdlog.h>
+
 #include <exception>
-#include <iostream>
+#include <iterator>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -11,22 +14,31 @@ using namespace forgeexten;
 
 namespace {
 
-void print_state(runtime::Game &game, ecs::Entity entity) {
+// One line per component, short enough for spdlog not to allocate.
+void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
+    if (!spdlog::should_log(spdlog::level::debug)) {
+        return;
+    }
     const content::Content &content = game.content();
-    std::cout << "    entity " << entity.index << ':';
     for (ecs::ComponentId id = 0; id < content.components.size(); ++id) {
         if (!game.world().has(entity, id)) {
             continue;
         }
         const content::ComponentType &type = content.components[id];
-        std::cout << ' ' << type.name << " {";
+        fmt::memory_buffer line;
+        fmt::format_to(std::back_inserter(line), "  {} {}", name, type.name);
         for (std::size_t i = 0; i < type.fields.size(); ++i) {
-            std::cout << ' ' << type.fields[i].name << '='
-                      << game.world().value(entity, id, i);
+            const float value = game.world().value(entity, id, i);
+            if (type.fields[i].type == content::FieldType::boolean) {
+                fmt::format_to(std::back_inserter(line), " {}={}",
+                               type.fields[i].name, value != 0.0f);
+            } else {
+                fmt::format_to(std::back_inserter(line), " {}={}",
+                               type.fields[i].name, value);
+            }
         }
-        std::cout << " }";
+        spdlog::debug("{}", std::string_view(line.data(), line.size()));
     }
-    std::cout << '\n';
 }
 
 void play(runtime::Game &game, const content::Scene &scene) {
@@ -34,46 +46,65 @@ void play(runtime::Game &game, const content::Scene &scene) {
     for (const content::SceneEntity &entry : scene.entities) {
         entities.push_back(game.spawn(entry.type));
     }
+    const auto log_all = [&] {
+        for (std::size_t i = 0; i < entities.size(); ++i) {
+            log_state(game, entities[i], scene.entities[i].name);
+        }
+    };
     for (std::uint32_t tick = 0; tick < scene.ticks; ++tick) {
         for (const content::SceneEvent &event : scene.events) {
             if (event.tick != tick) {
                 continue;
             }
             std::optional<ecs::Entity> target;
+            std::string_view target_name = "all";
             if (event.target) {
                 target = entities[*event.target];
+                target_name = scene.entities[*event.target].name;
             }
-            std::cout << "tick " << tick << ": send "
-                      << game.content().events[event.event] << " to "
-                      << (event.target ? scene.entities[*event.target].name
-                                       : "all")
-                      << '\n';
+            spdlog::info("tick {}: {} -> {}", tick,
+                         game.content().events[event.event], target_name);
             game.send(event.event, target);
-            for (const ecs::Entity entity : entities) {
-                print_state(game, entity);
-            }
+            log_all();
         }
         game.tick();
         for (const runtime::EmittedEvent &event : game.emitted()) {
-            std::cout << "tick " << tick << ": emitted "
-                      << game.content().events[event.event] << '\n';
-            print_state(game, event.entity);
+            for (std::size_t i = 0; i < entities.size(); ++i) {
+                if (entities[i] == event.entity) {
+                    spdlog::info("tick {}: {} ({})", tick,
+                                 game.content().events[event.event],
+                                 scene.entities[i].name);
+                    log_state(game, entities[i], scene.entities[i].name);
+                }
+            }
         }
     }
 }
 
 } // namespace
 
+// usage: ForgeExten [--debug] [packages directory]
 int main(int argc, char **argv) {
+    // creates the default logger at boot, so that nothing does it in the loop
+    spdlog::set_pattern("[%^%l%$] %v");
+    const char *directory = "packages";
+    for (int i = 1; i < argc; ++i) {
+        if (std::string_view(argv[i]) == "--debug") {
+            spdlog::set_level(spdlog::level::debug);
+        } else {
+            directory = argv[i];
+        }
+    }
+
     content::Content content;
     try {
-        content = script::load_packages(argc > 1 ? argv[1] : "packages");
+        content = script::load_packages(directory);
     } catch (const std::exception &error) {
-        std::cerr << "boot failed: " << error.what() << '\n';
+        spdlog::error("boot failed: {}", error.what());
         return 1;
     }
     if (content.scenes.empty()) {
-        std::cerr << "boot failed: no scene is registered\n";
+        spdlog::error("boot failed: no scene is registered");
         return 1;
     }
     const content::Scene scene = content.scenes.front();
