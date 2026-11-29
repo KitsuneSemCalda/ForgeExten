@@ -71,6 +71,20 @@ TEST_CASE("packages load after their dependencies, ties by name") {
     CHECK(content.components[2].name == "alpha:c");
 }
 
+TEST_CASE("shared and repeated dependencies load once, in order") {
+    Directory directory;
+    directory.package("d", "register.component('d:c', {})", "'c', 'b', 'b'");
+    directory.package("c", "register.component('c:c', {})", "'a'");
+    directory.package("b", "register.component('b:c', {})", "'a'");
+    directory.package("a", "register.component('a:c', {})");
+    const Content content = directory.load();
+    REQUIRE(content.components.size() == 4);
+    CHECK(content.components[0].name == "a:c");
+    CHECK(content.components[1].name == "b:c");
+    CHECK(content.components[2].name == "c:c");
+    CHECK(content.components[3].name == "d:c");
+}
+
 TEST_CASE("a dependent package overrides fields and adds components") {
     Directory directory;
     directory.package("base", base_init);

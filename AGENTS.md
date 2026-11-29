@@ -45,7 +45,7 @@ These change the remote repository or consult external services. Route to them o
 
 ForgeExten is a modular engine for creating and running 3D games of any genre. Visual content (models and textures) is registered separately from logic (rules and behaviors), in game packages and mods. No visual editor is planned.
 
-The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Model and texture formats are not defined yet: do not treat them as decided.
+The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Packages and mods are in [ADR 0005](docs/adr/0005-packages-and-mods.md). Package order uses the engine's red-black tree ([ADR 0006](docs/adr/0006-package-order.md)). Model and texture formats are not defined yet: do not treat them as decided.
 
 ## Tech stack
 

@@ -1,4 +1,5 @@
 #include "script.hpp"
+#include "red_black_tree.hpp"
 
 #include <sol/sol.hpp>
 
@@ -9,6 +10,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <map>
+#include <queue>
 #include <stdexcept>
 
 namespace {
@@ -620,39 +622,71 @@ std::vector<Package> find_packages(const std::string &directory) {
     if (packages.empty()) {
         fail("no package in '" + directory + "'");
     }
-    std::ranges::sort(packages, {}, &Package::name);
     return packages;
 }
 
-// Takes, again and again, the first package by name whose dependencies are all
-// in. `packages` must be sorted by name.
+// Dependencies first, ties broken by name: takes, again and again, the first
+// package by name whose dependencies are all in.
 std::vector<Package> load_order(std::vector<Package> packages) {
-    const auto has = [](const std::vector<Package> &list,
-                        const std::string &name) {
-        return std::ranges::find(list, name, &Package::name) != list.end();
-    };
-    for (const Package &package : packages) {
-        for (const std::string &needed : package.depends) {
-            if (!has(packages, needed)) {
-                fail("package " + package.name + " depends on '" + needed +
+    const auto count = static_cast<std::uint32_t>(packages.size());
+    RedBlackTree<std::string, std::uint32_t> by_name; // name -> in `packages`
+    by_name.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        VERIFY(by_name.insert(packages[i].name, i)); // folder names are unique
+    }
+    // `sorted` lists the packages by name; `rank` is the inverse
+    std::vector<std::uint32_t> sorted;
+    std::vector<std::uint32_t> rank(count);
+    by_name.for_each([&](const std::string &, std::uint32_t i) {
+        rank[i] = static_cast<std::uint32_t>(sorted.size());
+        sorted.push_back(i);
+    });
+
+    std::vector<std::vector<std::uint32_t>> dependents(count);
+    std::vector<std::size_t> waiting(count);
+    for (const std::uint32_t i : sorted) {
+        for (const std::string &needed : packages[i].depends) {
+            const std::uint32_t *found = by_name.find(needed);
+            if (found == nullptr) {
+                fail("package " + packages[i].name + " depends on '" + needed +
                      "', which is missing");
+            }
+            dependents[*found].push_back(i);
+            ++waiting[i];
+        }
+    }
+
+    // ranks of the packages that wait for nothing, smallest first
+    std::priority_queue<std::uint32_t, std::vector<std::uint32_t>,
+                        std::greater<>>
+        ready;
+    for (const std::uint32_t i : sorted) {
+        if (waiting[i] == 0) {
+            ready.push(rank[i]);
+        }
+    }
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t round = 0; round < count && !ready.empty(); ++round) {
+        const std::uint32_t next = sorted[ready.top()];
+        ready.pop();
+        order.push_back(next);
+        for (const std::uint32_t dependent : dependents[next]) {
+            if (--waiting[dependent] == 0) {
+                ready.push(rank[dependent]);
+            }
+        }
+    }
+    if (order.size() < count) {
+        for (const std::uint32_t i : sorted) {
+            if (waiting[i] != 0) {
+                fail("a dependency cycle blocks package " + packages[i].name);
             }
         }
     }
     std::vector<Package> ordered;
-    for (std::size_t round = 0, n = packages.size(); round < n; ++round) {
-        const auto ready =
-            std::ranges::find_if(packages, [&](const Package &package) {
-                return std::ranges::all_of(package.depends,
-                                           [&](const std::string &needed) {
-                                               return has(ordered, needed);
-                                           });
-            });
-        if (ready == packages.end()) {
-            fail("a dependency cycle blocks package " + packages.front().name);
-        }
-        ordered.push_back(std::move(*ready));
-        packages.erase(ready);
+    ordered.reserve(count);
+    for (const std::uint32_t i : order) {
+        ordered.push_back(std::move(packages[i]));
     }
     return ordered;
 }
