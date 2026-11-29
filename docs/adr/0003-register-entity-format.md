@@ -1,7 +1,7 @@
 # 0003. Lua format of `register.entity` for phase 1A
 
 - Date: 2026-11-29
-- Status: approved, implemented and tested.
+- Status: superseded by [ADR 0004](0004-lua-described-content.md). Kept as a record.
 
 ## Decision
 

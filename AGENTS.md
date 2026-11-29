@@ -45,7 +45,7 @@ These change the remote repository or consult external services. Route to them o
 
 ForgeExten is a modular engine for creating and running 3D games of any genre. Visual content (models and textures) is registered separately from logic (rules and behaviors), in game packages and mods. No visual editor is planned.
 
-The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API, package formats and behavior representation are not defined yet: do not treat them as decided.
+The full vision and open questions are in the Inkdrop note "Forge Exten" (`note:poOgiNcb`, written in Portuguese). Read it before proposing architecture. The registration API and behavior representation of phase 1A are in [ADR 0004](docs/adr/0004-lua-described-content.md). Package formats and mod loading are not defined yet: do not treat them as decided.
 
 ## Tech stack
 
@@ -64,8 +64,11 @@ Lua scripts are loaded at boot to register content and compose behaviors. During
 
 ### Data-oriented design
 
+- Game content (components, entities, systems and scenes) is described only in Lua. C++ provides the engine and generic behaviors, never game-specific code.
+- Adopt AK-style (SerenityOS / Ladybird) building blocks gradually, as they are needed.
+- Leave room for optimizations, and implement one when a measurement asks for it.
 - Describe objects as entities, components and systems (ECS), and lay them out for data-oriented execution (DOD).
-- Components hold data only. Systems are free functions that process them in batches.
+- Components hold data only. Behaviors are free functions or plain data types that process them in batches.
 - No virtual calls or per-entity allocation in the game loop.
 
 ### Game loop limits (JPL style)
@@ -143,4 +146,4 @@ xmake f -c -m debug                 # disable them again
 clang-format --dry-run -Werror include/*.hpp src/*.cpp tests/*.cpp
 ```
 
-Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), `register.entity` ([ADR 0003](docs/adr/0003-register-entity-format.md)) and a door demo in the terminal. Vulkan-Hpp is not configured yet.
+Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)) and a door demo in the terminal. Vulkan-Hpp is not configured yet.

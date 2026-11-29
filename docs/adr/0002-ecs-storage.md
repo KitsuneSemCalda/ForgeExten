@@ -8,7 +8,7 @@
 - Hand-written sparse set per component type: a sparse array indexed by entity, a dense owner array and a dense data array.
 - Entity handle is an index plus a generation, so a handle to a destroyed entity is rejected after the index is reused.
 - Removal is swap-and-pop. Component order is not stable, and pointers to components are not kept across structural changes.
-- Component types are fixed at compile time in C++.
+- Component types are defined at runtime by scripts ([ADR 0004](0004-lua-described-content.md)).
 - Systems do not create or destroy entities, or add or remove components, while iterating. In phase 1A those changes happen between ticks.
 - Events (opened, closed) go to a queue reserved at boot and drained every tick.
 - Storage is reserved at boot. Exceeding entity capacity grows every storage and logs a warning.
@@ -18,7 +18,7 @@
 
 AK is the base library of SerenityOS and Ladybird. Ideas are taken from it, not code (BSD-2-Clause). They are adopted gradually, as the engine needs them.
 
-Implemented so far: the sparse set, an always-on `VERIFY` and `std::expected` results. The sparse set stores its arrays in `std::vector`, reserved up front.
+Implemented so far: the sparse set, an always-on `VERIFY` and `std::expected` results. The sparse set stores one column per field in `std::vector`, reserved up front.
 
 - Own containers, small, written for how the engine uses them.
 - Capacity is explicit: reserve at boot, then append without a growth check, with an assertion (`unchecked_append`).
@@ -53,6 +53,8 @@ Phase 1A ships the plain sparse set; an optimization is added when a measurement
 
 ## Measured
 
+These spikes used component types fixed at compile time. For the engine as built, see ADR 0004.
+
 Spike on an i5-1135G7, xmake release mode, single thread, one run per compiler. All entities have `Rotation`, half have `Swinging`, added in shuffled order. Median iteration time in µs, GCC 16.2.1 / Clang 23.1.3:
 
 | Entities | Plain sparse set | Owning group | Group + SoA | EnTT view | EnTT group | flecs |
@@ -71,7 +73,6 @@ Not covered: the hand-written versions have no generation check or bounds check,
 
 - profiling shows iteration over a combination of components is a bottleneck (add a group);
 - two systems need groups over the same pool;
-- mods need to define new component types at runtime;
 - systems have to run in parallel;
 - maintaining handles, events or groups by hand becomes a recurring source of bugs.
 

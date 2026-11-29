@@ -1,68 +1,72 @@
-#include "door.hpp"
-#include "registry.hpp"
+#include "game.hpp"
+#include "script.hpp"
 
 #include <exception>
 #include <iostream>
-#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
 
-// Ticks at most `count` times, stopping after the first tick with an event.
-void run(Game &game, Entity door, int count) {
-    for (int i = 1; i <= count; ++i) {
-        tick(game);
-        for (const DoorEvent &event : game.events) {
-            std::cout << "  event: "
-                      << (event.kind == DoorEventKind::opened ? "opened"
-                                                              : "closed")
-                      << '\n';
+void print_state(Game &game, Entity entity) {
+    const Content &content = game.content();
+    std::cout << "    entity " << entity.index << ':';
+    for (ComponentId id = 0; id < content.components.size(); ++id) {
+        if (!game.world().has(entity, id)) {
+            continue;
         }
-        if (!game.events.empty()) {
-            break;
+        const ComponentType &type = content.components[id];
+        std::cout << ' ' << type.name << " {";
+        for (std::size_t i = 0; i < type.fields.size(); ++i) {
+            std::cout << ' ' << type.fields[i].name << '='
+                      << game.world().value(entity, id, i);
         }
+        std::cout << " }";
     }
-    std::cout << "  angle: " << game.world.find<Rotation>(door)->angle << '\n';
+    std::cout << '\n';
 }
 
-void try_interact(Game &game, Entity door) {
-    const auto result = interact(game.world, door);
-    std::cout << (result ? "interact\n" : "interact: refused\n");
+void play(Game &game, const Scene &scene) {
+    std::vector<Entity> entities;
+    for (const std::size_t type : scene.entities) {
+        entities.push_back(game.spawn(type));
+    }
+    for (std::uint32_t tick = 0; tick < scene.ticks; ++tick) {
+        for (const SceneEvent &event : scene.events) {
+            if (event.tick != tick) {
+                continue;
+            }
+            std::cout << "tick " << tick << ": send "
+                      << game.content().events[event.event] << '\n';
+            game.send(event.event);
+            for (const Entity entity : entities) {
+                print_state(game, entity);
+            }
+        }
+        game.tick();
+        for (const EmittedEvent &event : game.emitted()) {
+            std::cout << "tick " << tick << ": emitted "
+                      << game.content().events[event.event] << '\n';
+            print_state(game, event.entity);
+        }
+    }
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
-    EntityRegistry registry;
+    Content content;
     try {
-        registry = load_script_file(argc > 1 ? argv[1] : "scripts/door.lua");
+        content = load_script_file(argc > 1 ? argv[1] : "scripts/door.lua");
     } catch (const std::exception &error) {
         std::cerr << "boot failed: " << error.what() << '\n';
         return 1;
     }
-    const auto found = registry.find("base:door");
-    if (found == registry.end()) {
-        std::cerr << "boot failed: base:door is not registered\n";
+    if (content.scenes.empty()) {
+        std::cerr << "boot failed: no scene is registered\n";
         return 1;
     }
-
-    Game game(16);
-    const Entity door = spawn(game, found->second);
-
-    try_interact(game, door);
-    run(game, door, 120);
-
-    try_interact(game, door);
-    run(game, door, 10);
-    std::cout << "lock\n";
-    VERIFY(game.world.add(door, Lock{}));
-    run(game, door, 60);
-    try_interact(game, door);
-
-    std::cout << "unlock\n";
-    VERIFY(game.world.remove<Lock>(door));
-    run(game, door, 120);
-
-    VERIFY(game.world.destroy(door));
-    std::cout << "destroy\n";
-    try_interact(game, door);
+    const Scene scene = content.scenes.front();
+    Game game(std::move(content), 16);
+    play(game, scene);
 }
