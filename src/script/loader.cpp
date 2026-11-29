@@ -40,7 +40,25 @@ void Loader::entity(const sol::object &name_value,
                     const sol::object &definition) {
     content::EntityType type;
     type.name = new_name(entities_, name_value, "entity name");
-    apply_components(type, definition, type.name);
+    const Table table = read_table(definition, type.name);
+    reject_unknown_keys(table, type.name, {"components", "machine"});
+    apply_components(type, take(table, "components"), type.name);
+    if (const auto value = take(table, "machine"); !is_nil(value)) {
+        const std::string what = type.name + ".machine";
+        const std::string name = read_string(value, what);
+        type.machine = position_of(machines_, name);
+        if (!type.machine) {
+            fail(what + ": unknown machine '" + name + "'");
+        }
+        for (const ecs::ComponentId id : content.machines[*type.machine].with) {
+            if (std::ranges::find(type.components, id,
+                                  &content::ComponentValues::component) ==
+                type.components.end()) {
+                fail(what + ": " + name + " needs " +
+                     content.components[id].name);
+            }
+        }
+    }
     append(entities_, content.entities, std::move(type));
 }
 
@@ -57,7 +75,30 @@ void Loader::override_entity(const sol::object &name_value,
         fail("override of '" + name + "' needs a package that depends on '" +
              std::string(owner) + "'");
     }
-    apply_components(content.entities[*index], definition, name);
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"components"});
+    apply_components(content.entities[*index], take(table, "components"), name);
+}
+
+Aliases Loader::read_with(const sol::object &value, const std::string &what,
+                          std::vector<ecs::ComponentId> &with) {
+    Aliases aliases;
+    for (const auto &[alias, item] : read_table(value, what)) {
+        const ecs::ComponentId id =
+            component_id(read_string(item, what + "." + alias), what);
+        aliases.emplace(alias, id);
+        with.push_back(id);
+    }
+    return aliases;
+}
+
+content::Behavior Loader::read_behavior(const sol::object &value,
+                                        const Aliases &aliases,
+                                        const std::string &what) {
+    if (type_of(value) != sol::type::userdata || !value.is<BehaviorCall>()) {
+        fail(what + " must be a behavior");
+    }
+    return resolve(value.as<const BehaviorCall &>(), aliases, what);
 }
 
 void Loader::system(const sol::object &name_value,
@@ -66,19 +107,10 @@ void Loader::system(const sol::object &name_value,
     result.name = new_name(systems_, name_value, "system name");
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"on", "with", "without", "run"});
+    reject_unknown_keys(table, name, {"with", "without", "run"});
 
-    if (const auto on = take(table, "on"); !is_nil(on)) {
-        result.on = event_id(read_name(on, name + ".on"));
-    }
-    Aliases aliases;
-    for (const auto &[alias, value] :
-         read_table(take(table, "with"), name + ".with")) {
-        const ecs::ComponentId id = component_id(
-            read_string(value, name + ".with." + alias), name + ".with");
-        aliases.emplace(alias, id);
-        result.with.push_back(id);
-    }
+    const Aliases aliases =
+        read_with(take(table, "with"), name + ".with", result.with);
     if (result.with.empty()) {
         fail(name + ".with must name at least one component");
     }
@@ -88,17 +120,87 @@ void Loader::system(const sol::object &name_value,
                 read_string(value, name + ".without"), name + ".without"));
         }
     }
-    const sol::object run = take(table, "run");
-    if (type_of(run) != sol::type::userdata || !run.is<BehaviorCall>()) {
-        fail(name + ".run must be a behavior");
-    }
-    result.behavior =
-        resolve(run.as<const BehaviorCall &>(), aliases, name + ".run");
-    if (result.on &&
-        std::holds_alternative<content::SwingBehavior>(result.behavior)) {
-        fail(name + ": swing runs every tick and cannot have 'on'");
-    }
+    result.behavior = read_behavior(take(table, "run"), aliases, name + ".run");
     append(systems_, content.systems, std::move(result));
+}
+
+void Loader::machine(const sol::object &name_value,
+                     const sol::object &definition) {
+    content::Machine result;
+    result.name = new_name(machines_, name_value, "machine name");
+    const std::string &name = result.name;
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"with", "initial", "states"});
+
+    Aliases aliases;
+    if (const auto with = take(table, "with"); !is_nil(with)) {
+        aliases = read_with(with, name + ".with", result.with);
+    }
+    const Table states = read_table(take(table, "states"), name + ".states");
+    for (const auto &[state, value] : states) {
+        if (!is_identifier(state)) {
+            fail(name + ".states: '" + state + "' must use a-z, 0-9 and _");
+        }
+        result.states.push_back({state, {}, {}, {}, {}});
+    }
+    const auto state_id = [&](const sol::object &value,
+                              const std::string &what) {
+        const std::string state = read_string(value, what);
+        const auto id = content::find_named(result.states, state);
+        if (!id) {
+            fail(what + ": unknown state '" + state + "'");
+        }
+        return *id;
+    };
+    result.initial = state_id(take(table, "initial"), name + ".initial");
+
+    for (content::State &state : result.states) {
+        const std::string what = name + "." + state.name;
+        const Table body = read_table(take(states, state.name), what);
+        reject_unknown_keys(body, what, {"on", "run", "done", "emit"});
+        if (const auto on = take(body, "on"); !is_nil(on)) {
+            for (const auto &[event, target] : read_table(on, what + ".on")) {
+                const std::string where = what + ".on";
+                check_name(event, where);
+                state.transitions.push_back(
+                    {event_id(event), state_id(target, where + "." + event)});
+            }
+        }
+        if (const auto run = take(body, "run"); !is_nil(run)) {
+            state.run = read_behavior(run, aliases, what + ".run");
+        }
+        if (const auto done = take(body, "done"); !is_nil(done)) {
+            if (!state.run) {
+                fail(what + ".done needs run");
+            }
+            state.done = state_id(done, what + ".done");
+        }
+        if (const auto emit = take(body, "emit"); !is_nil(emit)) {
+            state.emit = event_id(read_name(emit, what + ".emit"));
+        }
+    }
+    append(machines_, content.machines, std::move(result));
+}
+
+void Loader::rule(const sol::object &name_value,
+                  const sol::object &definition) {
+    content::Rule result;
+    result.name = new_name(rules_, name_value, "rule name");
+    const std::string &name = result.name;
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"on", "send", "to"});
+    result.on = event_id(read_name(take(table, "on"), name + ".on"));
+    result.send = event_id(read_name(take(table, "send"), name + ".send"));
+    const std::string to = read_string(take(table, "to"), name + ".to");
+    const auto type = position_of(entities_, to);
+    if (!type) {
+        fail(name + ".to: unknown entity '" + to + "'");
+    }
+    if (!content.entities[*type].machine) {
+        fail(name + ".to: '" + to + "' has no machine to receive events");
+    }
+    result.to = *type;
+    append(rules_, content.rules, std::move(result));
 }
 
 void Loader::scene(const sol::object &name_value,
@@ -152,27 +254,34 @@ void Loader::scene(const sol::object &name_value,
 }
 
 void Loader::finish() const {
-    for (const content::System &system : content.systems) {
-        const auto *swing =
-            std::get_if<content::SwingBehavior>(&system.behavior);
-        if (swing == nullptr) {
-            continue;
-        }
-        const ecs::ComponentId id = swing->speed.component;
-        const std::uint32_t field = swing->speed.field;
-        const auto check = [&](float speed, const std::string &where) {
-            if (!(speed > 0.0f)) {
-                fail(where + ": speed used by " + system.name +
+    const auto check_speed = [&](const content::Behavior &behavior,
+                                 const std::string &user) {
+        const content::FieldRef speed =
+            std::get<content::MoveBehavior>(behavior).speed;
+        const auto check = [&](float value, const std::string &where) {
+            if (!(value > 0.0f)) {
+                fail(where + ": speed used by " + user +
                      " must be greater than zero");
             }
         };
-        check(content.components[id].fields[field].initial,
-              content.components[id].name);
+        const content::ComponentType &type =
+            content.components[speed.component];
+        check(type.fields[speed.field].initial, type.name);
         for (const content::EntityType &entity : content.entities) {
             for (const content::ComponentValues &entry : entity.components) {
-                if (entry.component == id) {
-                    check(entry.values[field], entity.name);
+                if (entry.component == speed.component) {
+                    check(entry.values[speed.field], entity.name);
                 }
+            }
+        }
+    };
+    for (const content::System &system : content.systems) {
+        check_speed(system.behavior, system.name);
+    }
+    for (const content::Machine &machine : content.machines) {
+        for (const content::State &state : machine.states) {
+            if (state.run) {
+                check_speed(*state.run, machine.name + "." + state.name);
             }
         }
     }
@@ -192,13 +301,10 @@ std::string Loader::new_name(NameIndex &existing, const sol::object &value,
 }
 
 void Loader::apply_components(content::EntityType &type,
-                              const sol::object &definition,
+                              const sol::object &components,
                               const std::string &name) {
-    const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"components"});
     const std::string what = name + ".components";
-    for (const auto &[component, overrides] :
-         read_table(take(table, "components"), what)) {
+    for (const auto &[component, overrides] : read_table(components, what)) {
         const ecs::ComponentId id = component_id(component, what);
         const content::ComponentType &component_type = content.components[id];
         auto entry = std::ranges::find(type.components, id,

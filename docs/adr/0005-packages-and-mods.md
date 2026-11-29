@@ -14,7 +14,7 @@ packages/base/
 - A package is a folder with `package.lua` and `init.lua`. The engine loads every package in one directory.
 - `name` is the folder name, using a-z, 0-9 and _. `version` is three numbers. `depends` lists package names, without version constraints.
 - Packages load after the packages they depend on, ties broken by name. A missing dependency or a cycle stops the boot.
-- A package registers components, entities, systems and scenes only in its own namespace.
+- A package registers components, machines, entities, systems, rules and scenes only in its own namespace.
 - `register.override.entity` changes fields of, or adds components to, an entity of a package listed in `depends`. Overrides apply in load order, so a later one wins.
 - Each package runs in its own Lua state. `dofile`, `loadfile` and `load` are removed, and `require`, `io` and `os` are never opened.
 - `include("sub/file.lua")` runs a file of the same package. Paths that leave the package, including through symbolic links, are rejected. Nesting is limited to 16.

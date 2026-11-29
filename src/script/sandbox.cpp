@@ -41,6 +41,8 @@ void open_api(sol::state &lua, Loader &loader) {
     bind("component", &Loader::component);
     bind("entity", &Loader::entity);
     bind("system", &Loader::system);
+    bind("machine", &Loader::machine);
+    bind("rule", &Loader::rule);
     bind("scene", &Loader::scene);
     sol::table override_api = api.create_named("override");
     override_api.set_function(

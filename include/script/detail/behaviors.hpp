@@ -6,8 +6,8 @@
 
 namespace forgeexten::script {
 
-// What behavior.*() returns to the script, before register.system resolves the
-// "alias.field" references.
+// What behavior.*() returns to the script, before a system or a state resolves
+// the "alias.field" references.
 struct BehaviorCall {
     std::string kind;
     std::map<std::string, std::string> arguments;

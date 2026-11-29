@@ -33,37 +33,43 @@ struct FieldRef {
     std::uint32_t field;
 };
 
-// Behaviors are the C++ callbacks a system can call.
+using StateId = std::uint32_t;
 
-// Per tick: while `moving`, takes `value` toward `open` or `closed` according
-// to `opening`, then clears `moving` and emits the matching event.
-struct SwingBehavior {
-    FieldRef value, closed, open, speed, opening, moving;
-    std::optional<EventId> opened_event, closed_event;
+// Behaviors are the C++ callbacks a state or a system can call.
+
+// Takes `value` toward `to` by `speed` per second. Done when it gets there.
+struct MoveBehavior {
+    FieldRef value, to, speed;
 };
 
-// Flips `field` and, if given, sets `activate` to true.
-struct ToggleBehavior {
-    FieldRef field;
-    std::optional<FieldRef> activate;
-};
+using Behavior = std::variant<MoveBehavior>;
 
-// Applied after all systems of the tick or event have run.
-struct AddBehavior {
-    ecs::ComponentId component;
-};
-struct RemoveBehavior {
-    ecs::ComponentId component;
-};
-
-using Behavior =
-    std::variant<SwingBehavior, ToggleBehavior, AddBehavior, RemoveBehavior>;
-
+// Runs every tick.
 struct System {
     std::string name;
-    std::optional<EventId> on; // without it the system runs every tick
     std::vector<ecs::ComponentId> with, without;
     Behavior behavior;
+};
+
+struct Transition {
+    EventId on;
+    StateId target;
+};
+
+struct State {
+    std::string name;
+    std::vector<Transition> transitions;
+    std::optional<Behavior> run; // every tick while in this state
+    std::optional<StateId> done; // entered when `run` is done
+    std::optional<EventId> emit; // emitted when a transition enters it
+};
+
+// How the entities of a type react: one state at a time.
+struct Machine {
+    std::string name;
+    std::vector<ecs::ComponentId> with; // an entity of the machine has them all
+    std::vector<State> states;
+    StateId initial;
 };
 
 struct ComponentValues {
@@ -74,6 +80,15 @@ struct ComponentValues {
 struct EntityType {
     std::string name;
     std::vector<ComponentValues> components;
+    std::optional<std::uint32_t> machine; // index into Content::machines
+};
+
+// What the world does with an event that an entity emits, or that comes from
+// outside: it sends `send` to every entity of type `to` on the next tick.
+struct Rule {
+    std::string name;
+    EventId on, send;
+    std::size_t to; // index into Content::entities
 };
 
 struct SceneEntity {
@@ -99,6 +114,8 @@ struct Content {
     std::vector<std::string> events;       // indexed by EventId
     std::vector<EntityType> entities;
     std::vector<System> systems; // in registration order, which is run order
+    std::vector<Machine> machines;
+    std::vector<Rule> rules; // in registration order, which is delivery order
     std::vector<Scene> scenes;
 };
 

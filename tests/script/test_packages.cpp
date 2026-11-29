@@ -185,6 +185,15 @@ TEST_CASE("invalid packages stop the boot with a message") {
     }
 }
 
+TEST_CASE("machines and rules stay in their package's namespace") {
+    Directory directory;
+    directory.package("mod", "register.machine('base:m', { initial = 'a', "
+                             "states = { a = {} } })");
+    CHECK(contains(directory.error(), "namespace of package 'mod'"));
+    directory.package("mod", "register.rule('base:r', {})");
+    CHECK(contains(directory.error(), "namespace of package 'mod'"));
+}
+
 TEST_CASE("include runs files of the package") {
     Directory directory;
     directory.package("p", "include('sub/part.lua')");

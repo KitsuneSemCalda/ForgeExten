@@ -22,9 +22,21 @@ std::string system_script(const std::string &body) {
     return "register.system('t:s', { " + body + " })";
 }
 
-const std::string swing =
-    "behavior.swing { value = 'c.n', closed = 'c.n', open = 'c.n', "
-    "speed = 'c.n', opening = 'c.b', moving = 'c.b' }";
+const std::string move =
+    "behavior.move { value = 'c.n', to = 'c.n', speed = 'c.n' }";
+
+std::string machine(const std::string &body) {
+    return "register.machine('t:m', { " + body + " })";
+}
+
+std::string state(const std::string &body) {
+    return machine("with = { c = 't:c' }, initial = 'a', states = { a = { " +
+                   body + " } }");
+}
+
+std::string rule(const std::string &body) {
+    return "register.rule('t:r', { " + body + " })";
+}
 
 std::string scene(const std::string &body) {
     return "register.scene('t:s', { ticks = 1, " + body + " })";
@@ -43,9 +55,16 @@ std::string error_of(const std::string &script) {
 
 TEST_CASE("registrations are copied into C++ values") {
     const content::Content content = script::load_script(
-        header + entity("['t:c'] = { n = 5, b = true }, ['t:tag'] = {}") +
+        header +
+        machine("with = { c = 't:c' }, initial = 'b', states = { "
+                "a = { emit = 't:done' }, b = { on = { ['t:go'] = 'a' }, "
+                "run = " +
+                move + ", done = 'a' } }") +
+        "register.entity('t:e', { components = { ['t:c'] = { n = 5, "
+        "b = true }, ['t:tag'] = {} }, machine = 't:m' })" +
         system_script("with = { c = 't:c' }, without = { 't:tag' }, run = " +
-                      swing) +
+                      move) +
+        rule("on = 't:done', send = 't:go', to = 't:e'") +
         "register.scene('t:s', { ticks = 3, entities = { "
         "{ name = 'a', type = 't:e' }, { name = 'b', type = 't:e' } }, "
         "events = { { tick = 2, name = 't:go', target = 'b' }, "
@@ -56,7 +75,15 @@ TEST_CASE("registrations are copied into C++ values") {
     CHECK(content.components[0].fields[1].initial == 1.0f);
     CHECK(content.entities[0].components[0].values ==
           std::vector<float>{1.0f, 5.0f});
+    CHECK(content.entities[0].machine == 0u);
     CHECK(content.systems[0].without == std::vector<ecs::ComponentId>{1});
+    REQUIRE(content.machines[0].states.size() == 2);
+    CHECK(content.machines[0].initial == 1u);
+    CHECK(content.machines[0].states[1].transitions[0].target == 0u);
+    CHECK(content.machines[0].states[1].done == 0u);
+    CHECK(content.events[*content.machines[0].states[0].emit] == "t:done");
+    CHECK(content.events[content.rules[0].send] == "t:go");
+    CHECK(content.rules[0].to == 0);
     CHECK(content.scenes[0].entities.size() == 2);
     CHECK(content.scenes[0].events[0].target == 1u);
     CHECK_FALSE(content.scenes[0].events[1].target.has_value());
@@ -85,25 +112,51 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {entity("['t:c'] = 3"), "must be a table"},
         {"register.entity('t:e', { components = {}, x = 1 })",
          "unknown key 'x'"},
-        {system_script("run = " + swing), ".with must be a table"},
-        {system_script("with = {}, run = behavior.add('t:tag')"),
-         "at least one"},
+        {system_script("run = " + move), ".with must be a table"},
+        {system_script("with = {}, run = " + move), "at least one"},
         {system_script(with + "run = {}"), "must be a behavior"},
-        {system_script(with + "run = behavior.add('t:no')"),
+        {system_script("with = { c = 't:no' }, run = " + move),
          "unknown component"},
-        {system_script(with + "run = behavior.toggle { field = 'c.n' }"),
-         "boolean field"},
-        {system_script(with + "run = behavior.toggle { field = 'd.b' }"),
+        {system_script("on = 't:go', " + with + "run = " + move),
+         "unknown key 'on'"},
+        {system_script(with + "run = behavior.toggle {}"), "toggle"},
+        {system_script(with + "run = behavior.move { value = 'c.b', "
+                              "to = 'c.n', speed = 'c.n' }"),
+         "number field"},
+        {system_script(with + "run = behavior.move { value = 'd.n' }"),
          "alias.field"},
-        {system_script(with + "run = behavior.toggle { field = 'c.z' }"),
+        {system_script(with + "run = behavior.move { value = 'c.z' }"),
          "has no field 'z'"},
-        {system_script(with + "run = behavior.toggle {}"), "is required"},
-        {system_script(with + "run = behavior.toggle { feild = 'c.b' }"),
-         "unknown key 'feild'"},
-        {system_script("on = 't:go', " + with + "run = " + swing),
-         "cannot have 'on'"},
-        {system_script(with + "run = " + swing) + entity("['t:c'] = { n = 0 }"),
+        {system_script(with + "run = behavior.move {}"), "is required"},
+        {system_script(with + "run = behavior.move { vale = 'c.n' }"),
+         "unknown key 'vale'"},
+        {system_script(with + "run = " + move) + entity("['t:c'] = { n = 0 }"),
          "greater than zero"},
+        {state("run = " + move) + entity("['t:c'] = { n = 0 }"),
+         "greater than zero"},
+        {machine("initial = 'a'"), ".states must be a table"},
+        {machine("states = { a = {} }"), ".initial must be a string"},
+        {machine("initial = 'b', states = { a = {} }"), "unknown state 'b'"},
+        {machine("initial = 'A', states = { A = {} }"), "must use a-z"},
+        {state("on = { go = 'a' }"), "namespace:name"},
+        {state("on = { ['t:go'] = 'z' }"), "unknown state 'z'"},
+        {state("done = 'a'"), "done needs run"},
+        {state("run = " + move + ", done = 'z'"), "unknown state 'z'"},
+        {state("emit = 'x'"), "namespace:name"},
+        {state("exit = 't:x'"), "unknown key 'exit'"},
+        {machine("initial = 'a', states = { a = { run = " + move + " } }"),
+         "alias.field"},
+        {"register.entity('t:e', { components = {}, machine = 't:no' })",
+         "unknown machine"},
+        {state("") +
+             "register.entity('t:e', { components = {}, machine = 't:m' })",
+         "needs t:c"},
+        {rule("on = 't:a', send = 't:b', to = 't:no'"), "unknown entity"},
+        {entity("") + rule("on = 't:a', send = 't:b', to = 't:e'"),
+         "has no machine"},
+        {rule("send = 't:b', to = 't:e'"), ".on must be a string"},
+        {rule("on = 't:a', send = 't:b', to = 't:e', x = 1"),
+         "unknown key 'x'"},
         {"register.scene('t:s', { ticks = 1.5, entities = {} })", "integer"},
         {scene("entities = { 't:e' }"), "must be a table"},
         {scene("entities = { { name = 'a', type = 't:no' } }"),

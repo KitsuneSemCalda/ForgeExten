@@ -23,6 +23,9 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
         return;
     }
     const content::Content &content = game.content();
+    if (const auto state = game.state(entity)) {
+        spdlog::debug("  {} state={}", name, *state);
+    }
     for (ecs::ComponentId id = 0; id < content.components.size(); ++id) {
         if (!game.world().has(entity, id)) {
             continue;

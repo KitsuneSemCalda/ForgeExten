@@ -34,7 +34,8 @@ sol::object take(const Table &table, const std::string &key);
 
 std::string read_string(const sol::object &value, const std::string &what);
 bool is_identifier(std::string_view text);
-// "namespace:name"
+// Fails unless `name` is "namespace:name".
+void check_name(std::string_view name, const std::string &what);
 std::string read_name(const sol::object &value, const std::string &what);
 float read_value(const sol::object &value, content::FieldType type,
                  const std::string &what);

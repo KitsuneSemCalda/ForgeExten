@@ -32,7 +32,7 @@ return { name = "big_doors", version = "0.1.0", depends = { "my_game" } }
 - `name` equals the folder name. `version` is three numbers. `depends` lists package names, without version constraints.
 - Every folder in the packages directory is loaded, except names starting with `.`.
 - Dependencies load first, ties broken by name. A missing dependency or a cycle stops the boot.
-- List in `depends` every package whose components, entities or events you refer to, so that load order is guaranteed.
+- List in `depends` every package whose components, machines, entities or events you refer to, so that load order is guaranteed.
 - A package registers only names in its own namespace.
 
 ## Change another package's entity
@@ -43,7 +43,7 @@ register.override.entity("my_game:door", {
 })
 ```
 
-The owner must be in `depends`. An override changes fields or adds components; it cannot remove them. Later packages win. Only entities can be overridden.
+The owner must be in `depends`. An override changes fields or adds components; it cannot remove them or change the machine. Later packages win. Only entities can be overridden.
 
 ## Several files
 

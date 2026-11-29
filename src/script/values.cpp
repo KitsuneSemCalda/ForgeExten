@@ -92,17 +92,19 @@ bool is_identifier(std::string_view text) {
                std::string_view::npos;
 }
 
-// "namespace:name"
-std::string read_name(const sol::object &value, const std::string &what) {
-    const std::string name = read_string(value, what);
-    const std::string_view view = name;
-    const std::size_t colon = view.find(':');
+void check_name(std::string_view name, const std::string &what) {
+    const std::size_t colon = name.find(':');
     if (colon == std::string_view::npos ||
-        !is_identifier(view.substr(0, colon)) ||
-        !is_identifier(view.substr(colon + 1))) {
-        fail(what + " '" + name +
+        !is_identifier(name.substr(0, colon)) ||
+        !is_identifier(name.substr(colon + 1))) {
+        fail(what + " '" + std::string(name) +
              "' must be namespace:name, using a-z, 0-9 and _");
     }
+}
+
+std::string read_name(const sol::object &value, const std::string &what) {
+    std::string name = read_string(value, what);
+    check_name(name, what);
     return name;
 }
 

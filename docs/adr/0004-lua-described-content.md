@@ -1,7 +1,7 @@
 # 0004. Components, entities and systems described in Lua
 
 - Date: 2026-11-29
-- Status: approved, implemented and tested.
+- Status: approved, implemented and tested. Systems with events and the first behaviors were replaced by [ADR 0010](0010-machines-and-world-rules.md).
 - Replaces: "component types are fixed at compile time in C++" (ADR 0002) and the format of ADR 0003.
 
 ## Decision
@@ -19,7 +19,7 @@
 - A component, and an entity, must be registered before it is referred to.
 - Names are `namespace:name`. Unknown keys and wrong types stop the boot. `speed` fields used by `swing` must be greater than zero at boot.
 
-[`packages/base/init.lua`](../../packages/base/init.lua) is the working example. Packages are described in [ADR 0005](0005-packages-and-mods.md).
+The working example is in `tests/fixtures/door/`. Packages are described in [ADR 0005](0005-packages-and-mods.md).
 
 ## Alternatives
 

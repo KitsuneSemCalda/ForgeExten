@@ -34,13 +34,18 @@ class Loader {
 
     void system(const sol::object &name_value, const sol::object &definition);
 
+    void machine(const sol::object &name_value, const sol::object &definition);
+
+    void rule(const sol::object &name_value, const sol::object &definition);
+
     void scene(const sol::object &name_value, const sol::object &definition);
 
     // Checks that need every registration to be in.
     void finish() const;
 
   private:
-    NameIndex components_, entities_, systems_, scenes_, events_;
+    NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
+        events_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -52,9 +57,18 @@ class Loader {
     std::string new_name(NameIndex &existing, const sol::object &value,
                          const std::string &what) const;
 
+    // `components` is the value of that key in the definition of `name`.
     void apply_components(content::EntityType &type,
-                          const sol::object &definition,
+                          const sol::object &components,
                           const std::string &name);
+
+    // The aliases of a 'with' table, and its components in `with`.
+    Aliases read_with(const sol::object &value, const std::string &what,
+                      std::vector<ecs::ComponentId> &with);
+
+    content::Behavior read_behavior(const sol::object &value,
+                                    const Aliases &aliases,
+                                    const std::string &what);
 
     ecs::ComponentId component_id(const std::string &name,
                                   const std::string &what);
@@ -67,7 +81,7 @@ class Loader {
                                 const std::string &what) const;
 
     content::Behavior resolve(const BehaviorCall &call, const Aliases &aliases,
-                              const std::string &what);
+                              const std::string &what) const;
 };
 
 } // namespace forgeexten::script
