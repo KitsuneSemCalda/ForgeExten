@@ -2,8 +2,8 @@
 
 // Turns register.* calls into content.
 
+#include "AK/red_black_tree.hpp"
 #include "content/content.hpp"
-#include "core/red_black_tree.hpp"
 #include "script/detail/behaviors.hpp"
 #include "script/detail/values.hpp"
 
@@ -17,7 +17,7 @@ using Aliases = std::map<std::string, ecs::ComponentId, std::less<>>;
 
 // Registered name -> position in the matching Content vector, which keeps the
 // registration order.
-using NameIndex = core::RedBlackTree<std::string, std::uint32_t>;
+using NameIndex = AK::RedBlackTree<std::string, std::uint32_t>;
 
 class Loader {
   public:

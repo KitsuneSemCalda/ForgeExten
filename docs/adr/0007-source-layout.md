@@ -7,17 +7,18 @@
 
 ```
 include/            src/                tests/
-  core/               ecs/                core/
-  ecs/                script/             ecs/
-  content/            runtime/            script/
-  script/             main.cpp            runtime/
-    detail/
+  AK/                 AK/                 AK/
+  ecs/                ecs/                ecs/
+  content/            script/             script/
+  script/             runtime/            runtime/
+    detail/           main.cpp
   runtime/
 ```
 
 - Headers are in `include/`, implementations in `src/`, and each module has its own folder.
 - Includes name the module: `#include "ecs/world.hpp"`.
-- Each module has a namespace: `forgeexten::core`, `ecs`, `content`, `script`, `runtime`.
+- `AK` is the engine's base library, after SerenityOS and Ladybird: general building blocks (today `VERIFY`, `RedBlackTree`, `SparseSet`), each with its header, implementation and tests under `AK/`. It uses only the standard library and itself, and its namespace is `AK`. No code is copied from Ladybird.
+- The other modules have the namespaces `forgeexten::ecs`, `content`, `script` and `runtime`.
 - Headers private to a module are in its `detail/` folder.
 - The script loader is split into `values`, `loader`, `behaviors`, `sandbox` and `packages`.
 
@@ -28,6 +29,7 @@ include/            src/                tests/
 | Folders | A `forgeexten/` include prefix; the engine as a separate library target |
 | Script loader | Keep one file of 751 lines |
 | Namespaces | A single `forgeexten` namespace; none |
+| Base blocks | Spread over `core/` and `ecs/` by user (the first layout); a lowercase `ak/` with `forgeexten::ak` |
 
 Chosen by the author. No external sources were researched.
 

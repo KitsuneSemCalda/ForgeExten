@@ -1,6 +1,6 @@
 #include <doctest/doctest.h>
 
-#include "core/red_black_tree.hpp"
+#include "AK/red_black_tree.hpp"
 
 #include <map>
 #include <random>
@@ -8,12 +8,10 @@
 #include <utility>
 #include <vector>
 
-using namespace forgeexten;
-
 namespace {
 
 std::vector<std::pair<int, int>>
-contents(const core::RedBlackTree<int, int> &tree) {
+contents(const AK::RedBlackTree<int, int> &tree) {
     std::vector<std::pair<int, int>> result;
     tree.for_each([&](int key, int value) { result.emplace_back(key, value); });
     return result;
@@ -21,7 +19,7 @@ contents(const core::RedBlackTree<int, int> &tree) {
 
 // Inserts the keys, checking the tree against std::map after each one.
 void check_against_map(const std::vector<int> &keys) {
-    core::RedBlackTree<int, int> tree;
+    AK::RedBlackTree<int, int> tree;
     std::map<int, int> expected;
     int value = 0;
     for (const int key : keys) {
@@ -43,7 +41,7 @@ void check_against_map(const std::vector<int> &keys) {
 } // namespace
 
 TEST_CASE("an empty tree") {
-    core::RedBlackTree<int, int> tree;
+    AK::RedBlackTree<int, int> tree;
     CHECK(tree.valid());
     CHECK(tree.find(1) == nullptr);
     CHECK(contents(tree).empty());
@@ -63,10 +61,10 @@ TEST_CASE("ascending, descending and random keys keep the tree balanced") {
 }
 
 TEST_CASE("text keys, with duplicates refused and values kept") {
-    core::RedBlackTree<std::string, int> tree;
+    AK::RedBlackTree<std::string, int> tree;
     REQUIRE(tree.insert("b", 2));
     REQUIRE(tree.insert("a", 1));
-    CHECK(tree.insert("b", 9).error() == core::TreeError::duplicate_key);
+    CHECK(tree.insert("b", 9).error() == AK::TreeError::duplicate_key);
     CHECK(*tree.find("b") == 2);
     CHECK(tree.find(std::string_view("a")) != nullptr);
     CHECK(tree.find("c") == nullptr);

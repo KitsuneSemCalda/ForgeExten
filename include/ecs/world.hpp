@@ -1,8 +1,8 @@
 #pragma once
 
-#include "core/verify.hpp"
+#include "AK/sparse_set.hpp"
+#include "AK/verify.hpp"
 #include "ecs/entity.hpp"
-#include "ecs/sparse_set.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -82,7 +82,7 @@ class World {
     }
 
   private:
-    const SparseSet &set(ComponentId component) const {
+    const AK::SparseSet &set(ComponentId component) const {
         VERIFY(component < sets_.size());
         return sets_[component];
     }
@@ -103,7 +103,7 @@ class World {
 
     std::vector<std::uint32_t> generations_;
     std::vector<std::uint32_t> free_;
-    std::vector<SparseSet> sets_;
+    std::vector<AK::SparseSet> sets_;
     int iterating_ = 0;
 };
 

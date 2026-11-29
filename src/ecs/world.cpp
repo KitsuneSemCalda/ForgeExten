@@ -34,7 +34,7 @@ std::expected<void, WorldError> World::destroy(Entity entity) {
     if (!alive(entity)) {
         return std::unexpected(WorldError::dead_entity);
     }
-    for (SparseSet &target : sets_) {
+    for (AK::SparseSet &target : sets_) {
         if (target.contains(entity.index)) {
             target.erase(entity.index);
         }
@@ -78,7 +78,7 @@ void World::reserve(std::uint32_t new_capacity) {
     for (std::uint32_t i = new_capacity; i > old_capacity; --i) {
         free_.push_back(i - 1);
     }
-    for (SparseSet &target : sets_) {
+    for (AK::SparseSet &target : sets_) {
         target.reserve(new_capacity);
     }
 }

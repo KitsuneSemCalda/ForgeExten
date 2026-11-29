@@ -1,5 +1,5 @@
 #include "script/detail/packages.hpp"
-#include "core/red_black_tree.hpp"
+#include "AK/red_black_tree.hpp"
 #include "script/detail/loader.hpp"
 #include "script/detail/sandbox.hpp"
 #include "script/script.hpp"
@@ -68,7 +68,7 @@ std::vector<Package> find_packages(const std::string &directory) {
 // package by name whose dependencies are all in.
 std::vector<Package> load_order(std::vector<Package> packages) {
     const auto count = static_cast<std::uint32_t>(packages.size());
-    core::RedBlackTree<std::string, std::uint32_t>
+    AK::RedBlackTree<std::string, std::uint32_t>
         by_name; // name -> in `packages`
     by_name.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {

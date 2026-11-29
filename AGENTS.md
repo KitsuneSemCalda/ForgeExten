@@ -65,7 +65,7 @@ Lua scripts are loaded at boot to register content and compose behaviors. During
 ### Data-oriented design
 
 - Game content (components, entities, systems and scenes) is described only in Lua. C++ provides the engine and generic behaviors, never game-specific code.
-- Adopt AK-style (SerenityOS / Ladybird) building blocks gradually, as they are needed.
+- Adopt AK-style (SerenityOS / Ladybird) building blocks gradually, as they are needed. General building blocks (containers, assertions, utilities) go in the `AK` module: `include/AK/`, `src/AK/`, `tests/AK/`, namespace `AK`. `AK` uses only the standard library and itself. The folder and namespace are the one exception to the `snake_case` naming rule.
 - Leave room for optimizations, and implement one when a measurement asks for it.
 - Describe objects as entities, components and systems (ECS), and lay them out for data-oriented execution (DOD).
 - Components hold data only. Behaviors are free functions or plain data types that process them in batches.
@@ -135,7 +135,7 @@ If the evidence contradicts the suggested option, say so. The user makes the fin
 
 ## Layout and commands
 
-The xmake project is at the repository root. Headers are in `include/<module>/`, implementations in `src/<module>/`, tests in `tests/<module>/`, with one `forgeexten::<module>` namespace each ([ADR 0007](docs/adr/0007-source-layout.md)); game packages in `packages/`, and decision records are in `docs/adr/`.
+The xmake project is at the repository root. Headers are in `include/<module>/`, implementations in `src/<module>/`, tests in `tests/<module>/`, with one `forgeexten::<module>` namespace each (the base library is `AK`) ([ADR 0007](docs/adr/0007-source-layout.md)); game packages in `packages/`, and decision records are in `docs/adr/`.
 
 ```sh
 xmake f -m debug                    # configure
