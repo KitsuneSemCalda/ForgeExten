@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/model.hpp"
 #include "render/view.hpp"
 #include "render/window.hpp"
 
@@ -10,20 +11,24 @@
 
 namespace forgeexten::render {
 
-// Draws cubes with Vulkan, into a window or into an image in memory.
-// Construction throws; drawing does not.
+// Draws models with Vulkan, into a window or into an image in memory. Model 0
+// is a cube; those given at construction follow it. Construction throws;
+// drawing does not.
 class Renderer {
   public:
     // `validate` turns the Khronos validation layer on, if it is installed.
-    Renderer(Window &window, std::uint32_t capacity, bool validate);
-    Renderer(Size offscreen, std::uint32_t capacity, bool validate);
+    Renderer(Window &window, std::uint32_t capacity, bool validate,
+             std::span<const Model> models = {});
+    Renderer(Size offscreen, std::uint32_t capacity, bool validate,
+             std::span<const Model> models = {});
     ~Renderer();
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
     // False on an error that drawing cannot recover from. Recreating the
     // swapchain after a resize, and growing past the capacity, allocate.
-    bool draw(std::span<const Cube> cubes, const Matrix &camera);
+    // Consecutive instances of one model are drawn together.
+    bool draw(std::span<const Instance> instances, const Matrix &camera);
 
     Size size() const;
 

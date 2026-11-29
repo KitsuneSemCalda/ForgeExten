@@ -69,6 +69,8 @@ Game::Game(content::Content content, std::uint32_t capacity)
         }
     }
     emit_kinds_ = static_cast<std::size_t>(std::ranges::count(emits, 1));
+    position_ =
+        content::find_named(content_.components, content::position_component);
     std::size_t scene_events = 0;
     for (const content::Scene &scene : content_.scenes) {
         scene_events += scene.events.size();
@@ -179,7 +181,15 @@ void Game::snapshot(std::vector<EntityView> &out) {
                 state = static_cast<std::uint32_t>(
                     world_.value(entity, state_component(*machine), 0));
             }
-            out.push_back({entity, static_cast<std::uint32_t>(type), state});
+            std::optional<std::array<float, 3>> position;
+            if (position_ && world_.has(entity, *position_)) {
+                // fields are x, y, z
+                position = {world_.value(entity, *position_, 0),
+                            world_.value(entity, *position_, 1),
+                            world_.value(entity, *position_, 2)};
+            }
+            out.push_back(
+                {entity, static_cast<std::uint32_t>(type), state, position});
         });
     }
 }

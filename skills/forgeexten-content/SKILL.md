@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes and the built-in move behavior. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions and the built-in move behavior. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -103,9 +103,19 @@ Replace `demo` with the package name.
   - `spawn = type`: one entity is created, in its initial state (which does not emit). It acts from the next tick.
   - `scene = name`: the scene's entities and events are added; what exists stays. It can be added again and again.
   A rule cannot pick a single instance, and an `override` creates no new type. There is no limit on entities: a spawn or scene rule that feeds itself needs a `destroy` state to balance it.
+- `look = "package:name"` in `register.entity` (or `register.override.entity`) draws it with `models/name.glb` of that package. The file must exist at boot. See Appearance.
 - `register.system(name, { with, without, run })`: runs `run` every tick (60 per second) on every entity with all of `with` and none of `without`. Systems do not receive events.
 - `register.scene(name, { entities, events })`: `entities` is a list of `{ name, type }`, `events` an optional list of `{ tick, name, target }`, with `tick` counted from when the scene enters the world. Without `target`, the event reaches every entity whose current state accepts it. **The first registered scene starts the world**; others enter through rules.
 - Entities in a scene take the values of their type; there are no per-instance values.
+
+## Appearance
+
+Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
+
+- A model is a binary glTF 2.0 `.glb` with everything inside: triangle meshes, node transforms, base color and a PNG base color texture (at most 4096 pixels a side). Animations, other material properties, external files, sparse or compressed data and required extensions are not supported. Units are meters, +Y up.
+- `engine:position` is the one component the engine defines, with fields `x`, `y`, `z`. Use it without registering it: `components = { ["engine:position"] = { x = -4 } }`. Systems and states can `move` it. Without it, an entity stands in an automatic grid.
+- Without `look`, an entity is a cube colored by its type. The current state shades models and cubes.
+- Entities of one type start at the same position: use one type per place.
 
 ## Order inside a tick
 

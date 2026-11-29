@@ -135,7 +135,9 @@ std::vector<Package> load_order(std::vector<Package> packages) {
 
 content::Content load_packages(const std::string &directory) {
     Loader loader;
-    for (const Package &package : load_order(find_packages(directory))) {
+    const std::vector<Package> packages = load_order(find_packages(directory));
+    loader.packages = &packages;
+    for (const Package &package : packages) {
         run_package(loader, package);
     }
     loader.finish();

@@ -6,6 +6,7 @@
 #include <vulkan/vulkan_raii.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -18,10 +19,10 @@ namespace {
 
 // generated from shaders/ by the build
 constexpr unsigned char vertex_code[] = {
-#include "cube.vert.spv.h"
+#include "model.vert.spv.h"
 };
 constexpr unsigned char fragment_code[] = {
-#include "cube.frag.spv.h"
+#include "model.frag.spv.h"
 };
 
 constexpr std::uint64_t forever = std::numeric_limits<std::uint64_t>::max();
@@ -47,6 +48,20 @@ struct Image {
     vk::raii::DeviceMemory memory{nullptr};
     vk::raii::Image image{nullptr};
     vk::raii::ImageView view{nullptr};
+};
+
+// A part of a model, on the GPU.
+struct Mesh {
+    Buffer vertices, indices;
+    std::uint32_t count = 0;
+    std::array<float, 4> color{};
+    Image texture;
+    vk::raii::DescriptorSet binding{nullptr};
+};
+
+struct Push {
+    Matrix camera;
+    std::array<float, 4> color;
 };
 
 vk::ImageSubresourceRange whole(vk::ImageAspectFlags aspect) {
@@ -87,6 +102,10 @@ struct Renderer::Impl {
     Image depth;
     Buffer instances;
     Buffer readback; // offscreen only
+    vk::raii::Sampler sampler{nullptr};
+    vk::raii::DescriptorSetLayout textures{nullptr};
+    vk::raii::DescriptorPool descriptors{nullptr};
+    std::vector<std::vector<Mesh>> meshes; // per model
 
     void create_instance(bool validate);
     void create_device();
@@ -97,12 +116,16 @@ struct Renderer::Impl {
     std::uint32_t memory_type(std::uint32_t allowed,
                               vk::MemoryPropertyFlags wanted) const;
     Buffer make_buffer(vk::DeviceSize size, vk::BufferUsageFlags usage) const;
-    Image make_image(vk::Format format, vk::ImageUsageFlags usage,
+    Image make_image(Size size, vk::Format format, vk::ImageUsageFlags usage,
                      vk::ImageAspectFlags aspect) const;
-    void create(std::uint32_t cube_capacity, bool validate);
-    void record(vk::Image image, vk::ImageView view, std::uint32_t count,
-                const Matrix &camera);
-    bool draw(std::span<const Cube> cubes, const Matrix &camera);
+    void create_textures_layout(std::span<const Model> models);
+    void upload(const Model &model);
+    Image upload(const Texture &texture);
+    void create(std::uint32_t instance_capacity, bool validate,
+                std::span<const Model> models);
+    void record(vk::Image image, vk::ImageView view,
+                std::span<const Instance> drawn, const Matrix &camera);
+    bool draw(std::span<const Instance> drawn, const Matrix &camera);
 };
 
 void Renderer::Impl::create_instance(bool validate) {
@@ -218,12 +241,17 @@ void Renderer::Impl::create_pipeline() {
         {{}, vk::ShaderStageFlagBits::eVertex, *vertex, "main"},
         {{}, vk::ShaderStageFlagBits::eFragment, *fragment, "main"}};
 
-    const vk::VertexInputBindingDescription binding(
-        0, sizeof(Cube), vk::VertexInputRate::eInstance);
+    const vk::VertexInputBindingDescription bindings[] = {
+        {0, sizeof(Vertex), vk::VertexInputRate::eVertex},
+        {1, sizeof(Instance), vk::VertexInputRate::eInstance}};
     const vk::VertexInputAttributeDescription attributes[] = {
-        {0, 0, vk::Format::eR32G32B32A32Sfloat, 0},
-        {1, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Cube, color)}};
-    const vk::PipelineVertexInputStateCreateInfo input({}, binding, attributes);
+        {0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)},
+        {1, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)},
+        {2, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, uv)},
+        {3, 1, vk::Format::eR32G32B32A32Sfloat, 0},
+        {4, 1, vk::Format::eR32G32B32A32Sfloat, offsetof(Instance, color)}};
+    const vk::PipelineVertexInputStateCreateInfo input({}, bindings,
+                                                       attributes);
     const vk::PipelineInputAssemblyStateCreateInfo assembly(
         {}, vk::PrimitiveTopology::eTriangleList);
     const vk::PipelineViewportStateCreateInfo viewport({}, 1, nullptr, 1,
@@ -247,9 +275,10 @@ void Renderer::Impl::create_pipeline() {
     const vk::PipelineDynamicStateCreateInfo dynamic({}, changing);
 
     const vk::PushConstantRange push(vk::ShaderStageFlagBits::eVertex, 0,
-                                     sizeof(Matrix));
+                                     sizeof(Push));
+    const vk::DescriptorSetLayout sets = *textures;
     pipeline_layout = vk::raii::PipelineLayout(
-        device, vk::PipelineLayoutCreateInfo({}, {}, push));
+        device, vk::PipelineLayoutCreateInfo({}, sets, push));
 
     const vk::PipelineRenderingCreateInfo formats(0, color_format,
                                                   depth_format);
@@ -301,13 +330,14 @@ Buffer Renderer::Impl::make_buffer(vk::DeviceSize size,
     return result;
 }
 
-Image Renderer::Impl::make_image(vk::Format format, vk::ImageUsageFlags usage,
+Image Renderer::Impl::make_image(Size size, vk::Format format,
+                                 vk::ImageUsageFlags usage,
                                  vk::ImageAspectFlags aspect) const {
     Image result;
     vk::ImageCreateInfo info;
     info.imageType = vk::ImageType::e2D;
     info.format = format;
-    info.extent = vk::Extent3D(extent.width, extent.height, 1);
+    info.extent = vk::Extent3D(size.width, size.height, 1);
     info.mipLevels = 1;
     info.arrayLayers = 1;
     info.usage = usage;
@@ -383,19 +413,122 @@ void Renderer::Impl::create_targets() {
             return;
         }
     } else {
-        target = make_image(offscreen_format,
+        target = make_image(extent, offscreen_format,
                             vk::ImageUsageFlagBits::eColorAttachment |
                                 vk::ImageUsageFlagBits::eTransferSrc,
                             vk::ImageAspectFlagBits::eColor);
         readback = make_buffer(vk::DeviceSize{extent.width} * extent.height * 4,
                                vk::BufferUsageFlagBits::eTransferDst);
     }
-    depth = make_image(depth_format,
+    depth = make_image(extent, depth_format,
                        vk::ImageUsageFlagBits::eDepthStencilAttachment,
                        vk::ImageAspectFlagBits::eDepth);
 }
 
-void Renderer::Impl::create(std::uint32_t cube_capacity, bool validate) {
+void Renderer::Impl::create_textures_layout(std::span<const Model> models) {
+    std::uint32_t parts = static_cast<std::uint32_t>(cube_model().parts.size());
+    for (const Model &model : models) {
+        parts += static_cast<std::uint32_t>(model.parts.size());
+    }
+    vk::SamplerCreateInfo filtering;
+    filtering.magFilter = vk::Filter::eNearest;
+    filtering.minFilter = vk::Filter::eLinear;
+    sampler = vk::raii::Sampler(device, filtering); // repeats, as glTF does
+    const vk::DescriptorSetLayoutBinding texture(
+        0, vk::DescriptorType::eCombinedImageSampler, 1,
+        vk::ShaderStageFlagBits::eFragment);
+    textures = vk::raii::DescriptorSetLayout(
+        device, vk::DescriptorSetLayoutCreateInfo({}, texture));
+    const vk::DescriptorPoolSize room(vk::DescriptorType::eCombinedImageSampler,
+                                      parts);
+    descriptors = vk::raii::DescriptorPool(
+        device,
+        vk::DescriptorPoolCreateInfo(
+            vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, parts, room));
+}
+
+// Copies the texture through a staging buffer, and waits for it.
+Image Renderer::Impl::upload(const Texture &texture) {
+    const Size size{texture.width, texture.height};
+    Image result = make_image(size, vk::Format::eR8G8B8A8Unorm,
+                              vk::ImageUsageFlagBits::eSampled |
+                                  vk::ImageUsageFlagBits::eTransferDst,
+                              vk::ImageAspectFlagBits::eColor);
+    const Buffer staging =
+        make_buffer(texture.rgba.size(), vk::BufferUsageFlagBits::eTransferSrc);
+    std::memcpy(staging.mapped, texture.rgba.data(), texture.rgba.size());
+
+    commands.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+    const auto move_to =
+        [&](vk::ImageLayout from, vk::ImageLayout to,
+            vk::PipelineStageFlags2 before, vk::AccessFlags2 written,
+            vk::PipelineStageFlags2 after, vk::AccessFlags2 used) {
+            const vk::ImageMemoryBarrier2 change(
+                before, written, after, used, from, to, vk::QueueFamilyIgnored,
+                vk::QueueFamilyIgnored, *result.image,
+                whole(vk::ImageAspectFlagBits::eColor));
+            vk::DependencyInfo dependency;
+            dependency.imageMemoryBarrierCount = 1;
+            dependency.pImageMemoryBarriers = &change;
+            commands.pipelineBarrier2(dependency);
+        };
+    move_to(vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
+            vk::PipelineStageFlagBits2::eTopOfPipe, {},
+            vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferWrite);
+    vk::BufferImageCopy copy;
+    copy.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1};
+    copy.imageExtent = vk::Extent3D(size.width, size.height, 1);
+    commands.copyBufferToImage(*staging.buffer, *result.image,
+                               vk::ImageLayout::eTransferDstOptimal, copy);
+    move_to(vk::ImageLayout::eTransferDstOptimal,
+            vk::ImageLayout::eShaderReadOnlyOptimal,
+            vk::PipelineStageFlagBits2::eTransfer,
+            vk::AccessFlagBits2::eTransferWrite,
+            vk::PipelineStageFlagBits2::eFragmentShader,
+            vk::AccessFlagBits2::eShaderSampledRead);
+    commands.end();
+    const vk::CommandBuffer cmd = *commands;
+    queue.submit(vk::SubmitInfo({}, {}, cmd));
+    queue.waitIdle();
+    return result;
+}
+
+void Renderer::Impl::upload(const Model &model) {
+    std::vector<Mesh> &parts = meshes.emplace_back();
+    for (const Part &part : model.parts) {
+        Mesh &mesh = parts.emplace_back();
+        const auto bytes = [this](const auto &values,
+                                  vk::BufferUsageFlags usage) {
+            const std::size_t size = values.size() * sizeof(values[0]);
+            Buffer buffer = make_buffer(size, usage);
+            std::memcpy(buffer.mapped, values.data(), size);
+            return buffer;
+        };
+        mesh.vertices =
+            bytes(part.vertices, vk::BufferUsageFlagBits::eVertexBuffer);
+        mesh.indices =
+            bytes(part.indices, vk::BufferUsageFlagBits::eIndexBuffer);
+        mesh.count = static_cast<std::uint32_t>(part.indices.size());
+        mesh.color = part.color;
+        mesh.texture = upload(part.texture);
+        const vk::DescriptorSetLayout layout = *textures;
+        mesh.binding = std::move(
+            vk::raii::DescriptorSets(device, {*descriptors, layout}).front());
+        const vk::DescriptorImageInfo image(
+            *sampler, *mesh.texture.view,
+            vk::ImageLayout::eShaderReadOnlyOptimal);
+        vk::WriteDescriptorSet write;
+        write.dstSet = *mesh.binding;
+        write.descriptorCount = 1;
+        write.descriptorType = vk::DescriptorType::eCombinedImageSampler;
+        write.pImageInfo = &image;
+        device.updateDescriptorSets(write, {});
+    }
+}
+
+void Renderer::Impl::create(std::uint32_t instance_capacity, bool validate,
+                            std::span<const Model> models) {
     create_instance(validate);
     if (window != nullptr) {
         VkSurfaceKHR raw = VK_NULL_HANDLE;
@@ -417,15 +550,21 @@ void Renderer::Impl::create(std::uint32_t cube_capacity, bool validate) {
         }
     }
     create_commands();
+    create_textures_layout(models);
     create_pipeline();
     create_targets();
-    capacity = std::max(cube_capacity, 1u);
-    instances = make_buffer(vk::DeviceSize{capacity} * sizeof(Cube),
+    upload(cube_model());
+    for (const Model &model : models) {
+        upload(model);
+    }
+    capacity = std::max(instance_capacity, 1u);
+    instances = make_buffer(vk::DeviceSize{capacity} * sizeof(Instance),
                             vk::BufferUsageFlagBits::eVertexBuffer);
 }
 
 void Renderer::Impl::record(vk::Image image, vk::ImageView view,
-                            std::uint32_t count, const Matrix &camera) {
+                            std::span<const Instance> drawn,
+                            const Matrix &camera) {
     // the recording calls of vk::raii do not throw
     const vk::raii::CommandBuffer &cmd = commands;
     const auto barrier =
@@ -479,12 +618,29 @@ void Renderer::Impl::record(vk::Image image, vk::ImageView view,
                                 static_cast<float>(extent.height), 0.0f, 1.0f);
     cmd.setViewport(0, viewport);
     cmd.setScissor(0, area);
-    const vk::Buffer buffer = *instances.buffer;
     const vk::DeviceSize offset = 0;
-    cmd.bindVertexBuffers(0, buffer, offset);
-    cmd.pushConstants<Matrix>(*pipeline_layout,
-                              vk::ShaderStageFlagBits::eVertex, 0, camera);
-    cmd.draw(36, count, 0, 0);
+    cmd.bindVertexBuffers(1, *instances.buffer, offset);
+    // one instanced draw per run of the same model, per part
+    const auto count = static_cast<std::uint32_t>(drawn.size());
+    for (std::uint32_t first = 0, end = 0; first < count; first = end) {
+        const std::uint32_t model = drawn[first].model;
+        for (end = first + 1; end < count && drawn[end].model == model; ++end) {
+        }
+        if (model >= meshes.size()) {
+            continue;
+        }
+        for (const Mesh &mesh : meshes[model]) {
+            cmd.bindVertexBuffers(0, *mesh.vertices.buffer, offset);
+            cmd.bindIndexBuffer(*mesh.indices.buffer, 0,
+                                vk::IndexType::eUint32);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+                                   *pipeline_layout, 0, *mesh.binding, {});
+            cmd.pushConstants<Push>(*pipeline_layout,
+                                    vk::ShaderStageFlagBits::eVertex, 0,
+                                    Push{camera, mesh.color});
+            cmd.drawIndexed(mesh.count, end - first, 0, 0, first);
+        }
+    }
     cmd.endRendering();
 
     if (window != nullptr) {
@@ -518,7 +674,8 @@ void Renderer::Impl::record(vk::Image image, vk::ImageView view,
 
 // One frame in flight. A frame goes through the C functions of the vk::raii
 // dispatchers, which return a result instead of throwing.
-bool Renderer::Impl::draw(std::span<const Cube> cubes, const Matrix &camera) {
+bool Renderer::Impl::draw(std::span<const Instance> drawn,
+                          const Matrix &camera) {
     const auto &vkd = *device.getDispatcher();
     const auto &vkq = *queue.getDispatcher();
     const VkDevice raw = static_cast<VkDevice>(*device);
@@ -551,13 +708,13 @@ bool Renderer::Impl::draw(std::span<const Cube> cubes, const Matrix &camera) {
         }
     }
 
-    const auto count = static_cast<std::uint32_t>(cubes.size());
+    const auto count = static_cast<std::uint32_t>(drawn.size());
     if (count > capacity) {
-        spdlog::warn("cube capacity {} exceeded, growing to {}", capacity,
+        spdlog::warn("instance capacity {} exceeded, growing to {}", capacity,
                      count * 2);
         capacity = count * 2;
         try {
-            instances = make_buffer(vk::DeviceSize{capacity} * sizeof(Cube),
+            instances = make_buffer(vk::DeviceSize{capacity} * sizeof(Instance),
                                     vk::BufferUsageFlagBits::eVertexBuffer);
         } catch (const std::exception &error) {
             spdlog::error("cannot grow: {}", error.what());
@@ -565,7 +722,7 @@ bool Renderer::Impl::draw(std::span<const Cube> cubes, const Matrix &camera) {
         }
     }
     if (count > 0) {
-        std::memcpy(instances.mapped, cubes.data(), cubes.size_bytes());
+        std::memcpy(instances.mapped, drawn.data(), drawn.size_bytes());
     }
 
     std::uint32_t index = 0;
@@ -597,7 +754,7 @@ bool Renderer::Impl::draw(std::span<const Cube> cubes, const Matrix &camera) {
             VK_SUCCESS) {
         return false;
     }
-    record(image, view, count, camera);
+    record(image, view, drawn, camera);
     if (vkd.vkEndCommandBuffer(cmd) != VK_SUCCESS) {
         return false;
     }
@@ -640,16 +797,18 @@ bool Renderer::Impl::draw(std::span<const Cube> cubes, const Matrix &camera) {
     return result == VK_SUCCESS;
 }
 
-Renderer::Renderer(Window &window, std::uint32_t capacity, bool validate)
+Renderer::Renderer(Window &window, std::uint32_t capacity, bool validate,
+                   std::span<const Model> models)
     : impl_(std::make_unique<Impl>()) {
     impl_->window = &window;
-    impl_->create(capacity, validate);
+    impl_->create(capacity, validate, models);
 }
 
-Renderer::Renderer(Size offscreen, std::uint32_t capacity, bool validate)
+Renderer::Renderer(Size offscreen, std::uint32_t capacity, bool validate,
+                   std::span<const Model> models)
     : impl_(std::make_unique<Impl>()) {
     impl_->extent = offscreen;
-    impl_->create(capacity, validate);
+    impl_->create(capacity, validate, models);
 }
 
 Renderer::~Renderer() {
@@ -660,8 +819,8 @@ Renderer::~Renderer() {
     }
 }
 
-bool Renderer::draw(std::span<const Cube> cubes, const Matrix &camera) {
-    return impl_->draw(cubes, camera);
+bool Renderer::draw(std::span<const Instance> instances, const Matrix &camera) {
+    return impl_->draw(instances, camera);
 }
 
 Size Renderer::size() const { return impl_->extent; }

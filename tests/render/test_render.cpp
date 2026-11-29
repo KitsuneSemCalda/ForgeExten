@@ -68,11 +68,11 @@ TEST_CASE("an entity keeps its cell, its type gives the color and its state "
     game.spawn(0);
     game.spawn(1);
     std::vector<runtime::EntityView> views;
-    std::vector<render::Cube> cubes;
+    std::vector<render::Instance> cubes;
     game.snapshot(views);
     render::layout(game.content(), views, 2, cubes);
     REQUIRE(cubes.size() == 3);
-    const render::Cube second = cubes[1];
+    const render::Instance second = cubes[1];
     CHECK(cubes[0].color == second.color);
     CHECK(cubes[2].color != second.color);
     CHECK(cubes[0].position != second.position);
@@ -88,42 +88,215 @@ TEST_CASE("an entity keeps its cell, its type gives the color and its state "
     CHECK(cubes[0].position == second.position);
 }
 
-TEST_CASE("the camera sees the whole grid, whatever the shape of the picture") {
-    for (const std::uint32_t columns : {1u, 4u, 20u}) {
-        for (const float aspect : {0.5f, 1.0f, 2.0f}) {
+TEST_CASE("the camera sees the whole frame, whatever its shape") {
+    for (const float aspect : {0.5f, 1.0f, 2.0f}) {
+        for (const std::array<float, 3> &size :
+             {std::array{1.0f, 1.0f, 1.0f}, std::array{30.0f, 1.0f, 2.0f},
+              std::array{2.0f, 9.0f, 30.0f}}) {
+            render::Frame frame;
+            frame.include({7.0f, 1.0f, -3.0f}, 0.5f);
+            frame.include({7.0f + size[0], 1.0f + size[1], -3.0f + size[2]},
+                          0.5f);
             const render::Matrix camera =
-                render::view_projection(columns, aspect);
-            const float edge = static_cast<float>(columns) * 0.75f;
-            for (const float x : {-edge, edge}) {
-                for (const float z : {-edge, edge}) {
-                    const auto at = project(camera, x, 0.0f, z);
-                    CAPTURE(columns);
-                    CAPTURE(aspect);
-                    CHECK(std::abs(at[0]) <= 1.0f);
-                    CHECK(std::abs(at[1]) <= 1.0f);
-                    CHECK(at[2] >= 0.0f);
-                    CHECK(at[2] <= 1.0f);
-                }
+                render::view_projection(frame, aspect);
+            for (int corner = 0; corner < 8; ++corner) {
+                const auto at =
+                    project(camera, (corner & 1) ? frame.high[0] : frame.low[0],
+                            (corner & 2) ? frame.high[1] : frame.low[1],
+                            (corner & 4) ? frame.high[2] : frame.low[2]);
+                CAPTURE(aspect);
+                CAPTURE(corner);
+                CHECK(std::abs(at[0]) <= 1.0f);
+                CHECK(std::abs(at[1]) <= 1.0f);
+                CHECK(at[2] >= 0.0f);
+                CHECK(at[2] <= 1.0f);
             }
-            // up is up, and nearer is less deep
-            CHECK(project(camera, 0, 1, 0)[1] < project(camera, 0, 0, 0)[1]);
-            CHECK(project(camera, 0, 0, 0.5f)[2] <
-                  project(camera, 0, 0, -0.5f)[2]);
         }
+    }
+    // up is up, and nearer is less deep
+    const render::Matrix camera =
+        render::view_projection(render::Frame{}, 1.0f);
+    CHECK(project(camera, 0, 0.4f, 0)[1] < project(camera, 0, 0, 0)[1]);
+    CHECK(project(camera, 0, 0, 0.4f)[2] < project(camera, 0, 0, -0.4f)[2]);
+}
+
+namespace {
+
+// A square of side 1 facing the camera's side, with a green 1x1 texture, moved
+// up by its node.
+const char *square_json =
+    R"({"asset":{"version":"2.0"},"buffers":[{"byteLength":%B}],)"
+    R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},)"
+    R"({"buffer":0,"byteOffset":48,"byteLength":12},)"
+    R"({"buffer":0,"byteOffset":60,"byteLength":%I}],)"
+    R"("accessors":[{"bufferView":0,"componentType":5126,"count":4,)"
+    R"("type":"VEC3","min":[-0.5,-0.5,0],"max":[0.5,0.5,0]},)"
+    R"({"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}],)"
+    R"("images":[{"bufferView":2,"mimeType":"image/png"}],)"
+    R"("textures":[{"source":0}],"materials":[{"pbrMetallicRoughness":)"
+    R"({"baseColorTexture":{"index":0}}}],"meshes":[{"primitives":)"
+    R"([{"attributes":{"POSITION":0},"indices":1,"material":0}]}],)"
+    R"("nodes":[{"mesh":0,"translation":[0,0.25,0]}]})";
+
+// 1x1, opaque green
+const unsigned char green_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+    0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0xf8, 0xcf, 0xf0,
+    0x1f, 0x00, 0x04, 0x00, 0x01, 0xff, 0x56, 0xc7, 0x2f, 0x0d, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+
+void append(std::vector<std::byte> &out, const void *data, std::size_t size) {
+    const auto *bytes = static_cast<const std::byte *>(data);
+    out.insert(out.end(), bytes, bytes + size);
+}
+
+std::vector<std::byte> square_glb(std::uint16_t last_index = 3,
+                                  const std::string &replace = "",
+                                  const std::string &with = "") {
+    const float positions[] = {-0.5f, -0.5f, 0, 0.5f,  -0.5f, 0,
+                               0.5f,  0.5f,  0, -0.5f, 0.5f,  0};
+    const std::uint16_t indices[] = {0, 1, 2, 0, 2, last_index};
+    std::vector<std::byte> binary;
+    append(binary, positions, sizeof positions);
+    append(binary, indices, sizeof indices);
+    append(binary, green_png, sizeof green_png);
+    binary.resize((binary.size() + 3) / 4 * 4);
+
+    std::string json = square_json;
+    const auto set = [&json](const std::string &from, const std::string &to) {
+        const std::size_t at = json.find(from);
+        REQUIRE(at != std::string::npos);
+        json.replace(at, from.size(), to);
+    };
+    set("%B", std::to_string(binary.size()));
+    set("%I", std::to_string(sizeof green_png));
+    if (!replace.empty()) {
+        set(replace, with);
+    }
+    json.resize((json.size() + 3) / 4 * 4, ' ');
+
+    std::vector<std::byte> glb;
+    const auto word = [&glb](std::size_t value) {
+        const auto word = static_cast<std::uint32_t>(value);
+        append(glb, &word, 4);
+    };
+    append(glb, "glTF", 4);
+    word(2);
+    word(12 + 8 + json.size() + 8 + binary.size());
+    word(json.size());
+    append(glb, "JSON", 4);
+    append(glb, json.data(), json.size());
+    word(binary.size());
+    append(glb, "BIN\0", 4);
+    append(glb, binary.data(), binary.size());
+    return glb;
+}
+
+std::string model_error(const std::vector<std::byte> &glb) {
+    try {
+        render::parse_model(glb, "m");
+    } catch (const std::exception &error) {
+        return error.what();
+    }
+    return "";
+}
+
+} // namespace
+
+TEST_CASE("a model is read with its node transform and texture") {
+    const render::Model model = render::parse_model(square_glb(), "square");
+    REQUIRE(model.parts.size() == 1);
+    const render::Part &part = model.parts.front();
+    REQUIRE(part.vertices.size() == 4);
+    CHECK(part.indices == std::vector<std::uint32_t>{0, 1, 2, 0, 2, 3});
+    CHECK(part.vertices[0].position[1] == -0.25f);
+    CHECK(part.texture.rgba == std::vector<std::uint8_t>{0, 255, 0, 255});
+    CHECK(model.radius == 0.75f);
+}
+
+TEST_CASE("a broken or unsupported model is refused, never read past") {
+    const struct {
+        const char *from, *to, *expected;
+    } cases[] = {
+        {R"("count":4)", R"("count":400)", "not valid"},
+        {R"("count":6)", R"("count":5)", "incomplete triangle"},
+        {R"({"attributes":{"POSITION":0},"indices":1,"material":0})", "",
+         "no mesh"},
+        {R"("POSITION":0)", R"("NORMAL":0)", "no positions"},
+        {R"({"byteLength":)", R"({"uri":"x.bin","byteLength":)",
+         "another file"},
+        {R"("asset")", R"("extensionsRequired":["x"],"asset")", "extension"},
+        {R"("mesh":0,)", R"("mesh":0,"children":[0],)", "model m"},
+    };
+    for (const auto &test : cases) {
+        CAPTURE(test.to);
+        const std::string error =
+            model_error(square_glb(3, test.from, test.to));
+        CAPTURE(error);
+        CHECK(error.find(test.expected) != std::string::npos);
+    }
+    CHECK_FALSE(model_error(square_glb(9)).empty()); // index out of range
+
+    // truncations and random damage: refused or read, but never out of bounds
+    const std::vector<std::byte> good = square_glb();
+    for (std::size_t size = 0; size < good.size(); ++size) {
+        const std::vector<std::byte> cut(
+            good.begin(), good.begin() + static_cast<std::ptrdiff_t>(size));
+        CHECK_FALSE(model_error(cut).empty());
+    }
+    std::uint32_t state = 1;
+    for (int i = 0; i < 5000; ++i) {
+        std::vector<std::byte> damaged = good;
+        for (int k = 0; k < 4; ++k) {
+            state = state * 1103515245u + 12345u;
+            damaged[(state >> 8) % damaged.size()] ^=
+                static_cast<std::byte>(state >> 24);
+        }
+        model_error(damaged);
     }
 }
 
-// The two tests below need a Vulkan 1.3 driver; a software one is enough.
+TEST_CASE("the models of the realm load, and entities stand where they say") {
+    const content::Content content =
+        script::load_packages("tests/fixtures/realm/packages");
+    CHECK(content.models.size() == 14);
+    for (const content::Model &model : content.models) {
+        CAPTURE(model.name);
+        CHECK_NOTHROW(render::load_model(model.path));
+    }
+    runtime::Game game(content, 64);
+    game.load(0);
+    std::vector<runtime::EntityView> views;
+    std::vector<render::Instance> instances;
+    game.snapshot(views);
+    render::layout(game.content(), views, 4, instances);
+    REQUIRE(instances.size() == views.size());
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        REQUIRE(views[i].position.has_value());
+        CHECK(instances[i].position == *views[i].position);
+        const auto look = content.entities[views[i].type].look;
+        CHECK(instances[i].model == (look ? *look + 1 : 0));
+    }
+}
+
+// The tests below need a Vulkan 1.3 driver; a software one is enough.
 
 TEST_CASE("a cube is drawn offscreen with no validation message") {
     render::Renderer renderer(render::Size{64, 64}, 1, true);
     CHECK(renderer.validating());
-    const std::vector<render::Cube> cubes = {
-        {{0.0f, 0.0f, 0.0f}, 1.0f, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{50.0f, 0.0f, 0.0f}, 1.0f, {0.0f, 1.0f, 0.0f, 1.0f}}, // grows, unseen
+    const std::vector<render::Instance> cubes = {
+        {{0.0f, 0.0f, 0.0f}, 1.0f, {1.0f, 0.0f, 0.0f, 1.0f}, 0},
+        {{50.0f, 0.0f, 0.0f},
+         1.0f,
+         {0.0f, 1.0f, 0.0f, 1.0f},
+         0}, // grows, unseen
     };
-    REQUIRE(renderer.draw(cubes, render::view_projection(1, 1.0f)));
-    REQUIRE(renderer.draw(cubes, render::view_projection(1, 1.0f)));
+    REQUIRE(
+        renderer.draw(cubes, render::view_projection(render::Frame{}, 1.0f)));
+    REQUIRE(
+        renderer.draw(cubes, render::view_projection(render::Frame{}, 1.0f)));
     const std::vector<std::uint8_t> pixels = renderer.pixels();
     REQUIRE(pixels.size() == 64 * 64 * 4);
     const std::size_t middle = (32 * 64 + 32) * 4;
@@ -134,15 +307,31 @@ TEST_CASE("a cube is drawn offscreen with no validation message") {
     CHECK(renderer.validation_messages() == 0);
 }
 
+TEST_CASE("a model is drawn offscreen with its texture") {
+    const std::vector<render::Model> models = {
+        render::parse_model(square_glb(), "square")};
+    render::Renderer renderer(render::Size{64, 64}, 4, true, models);
+    const std::vector<render::Instance> instances = {
+        {{0.0f, -0.25f, 0.0f}, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f}, 1}};
+    REQUIRE(renderer.draw(instances,
+                          render::view_projection(render::Frame{}, 1.0f)));
+    const std::vector<std::uint8_t> pixels = renderer.pixels();
+    const std::size_t middle = (32 * 64 + 32) * 4;
+    CHECK(pixels[middle] == 0); // green, from the texture
+    CHECK(pixels[middle + 1] > 100);
+    CHECK(pixels[middle + 2] == 0);
+    CHECK(renderer.validation_messages() == 0);
+}
+
 TEST_CASE("a window is drawn on and survives a resize") {
     // SDL's driver without a screen
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     {
         render::Window window("test", {64, 64});
         render::Renderer renderer(window, 4, true);
-        const std::vector<render::Cube> cubes = {
-            {{0.0f, 0.0f, 0.0f}, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f}}};
-        const auto camera = render::view_projection(1, 1.0f);
+        const std::vector<render::Instance> cubes = {
+            {{0.0f, 0.0f, 0.0f}, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f}, 0}};
+        const auto camera = render::view_projection(render::Frame{}, 1.0f);
         for (int i = 0; i < 8; ++i) {
             CHECK(window.poll());
             REQUIRE(renderer.draw(cubes, camera));

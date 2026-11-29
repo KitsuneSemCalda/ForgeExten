@@ -34,7 +34,7 @@ packages/base/
 - Scripts are not limited in time or memory: an endless loop hangs the boot.
 - Only entities can be overridden, and components cannot be removed.
 - Referring to another package's component does not require listing it in `depends`; without that, load order decides whether it is found.
-- Models and textures are not loaded.
+- Models are described in [ADR 0013](0013-models.md).
 - Only tested on Linux.
 
 ## Revisit when

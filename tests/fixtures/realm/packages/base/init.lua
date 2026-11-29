@@ -6,10 +6,11 @@
 -- The scene sends no event: the history comes out of these.
 
 -- Each village differs only in how fast it farms and eats.
+-- x and z say where it stands on the map, in meters.
 local villages = {
-    { name = "red", farm = 0.17, eat = 0.23 },
-    { name = "green", farm = 0.31, eat = 0.13 },
-    { name = "blue", farm = 0.23, eat = 0.19 },
+    { name = "red", farm = 0.17, eat = 0.23, x = -7, z = 4 },
+    { name = "green", farm = 0.31, eat = 0.13, x = 7, z = 4 },
+    { name = "blue", farm = 0.23, eat = 0.19, x = 0, z = -7 },
 }
 
 register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2 })
@@ -21,6 +22,11 @@ local clock = { clock = "base:clock" }
 
 local function event(name)
     return "base:" .. name
+end
+
+-- the engine's position component
+local function at(x, z)
+    return { x = x, z = z }
 end
 
 local rewind = behavior.move { value = "clock.now", to = "clock.zero", speed = "clock.at_once" }
@@ -115,16 +121,22 @@ for _, village in ipairs(villages) do
     register.machine(event(v .. "_walls"), { with = clock, initial = "guarded", states = walls })
 
     register.entity(event(v .. "_granary"), {
-        components = { ["base:store"] = { farm = village.farm, eat = village.eat } },
+        components = {
+            ["base:store"] = { farm = village.farm, eat = village.eat },
+            ["engine:position"] = at(village.x, village.z),
+        },
         machine = event(v .. "_economy"),
+        look = event("granary_" .. v),
     })
     register.entity(event(v .. "_soldiers"), {
-        components = { ["base:road"] = {} },
+        components = { ["base:road"] = {}, ["engine:position"] = at(village.x + 2.4, village.z) },
         machine = event(v .. "_army"),
+        look = event("soldiers_" .. v),
     })
     register.entity(event(v .. "_gate"), {
-        components = { ["base:clock"] = {} },
+        components = { ["base:clock"] = {}, ["engine:position"] = at(village.x, village.z + 2.2) },
         machine = event(v .. "_walls"),
+        look = event("gate_" .. v),
     })
 end
 
@@ -159,9 +171,19 @@ for _, pair in ipairs(pairs_of_villages) do
     end
     timed(states, "truce", "neutral", event(id .. "_truce"))
     register.machine(event(id .. "_relation"), { with = clock, initial = "neutral", states = states })
+    -- the envoys stand halfway between the two villages
+    local first, second
+    for _, village in ipairs(villages) do
+        if village.name == a then first = village end
+        if village.name == b then second = village end
+    end
     register.entity(event(id .. "_envoys"), {
-        components = { ["base:clock"] = { rate = 0.12 } },
+        components = {
+            ["base:clock"] = { rate = 0.12 },
+            ["engine:position"] = at((first.x + second.x) / 2, (first.z + second.z) / 2),
+        },
         machine = event(id .. "_relation"),
+        look = "base:envoys",
     })
 end
 
@@ -199,7 +221,10 @@ register.machine("base:years", {
         ending = { emit = "base:first_snow", run = rewind, done = "autumn" },
     },
 })
-register.entity("base:almanac", { components = { ["base:clock"] = { rate = 0.04 } }, machine = "base:years" })
+register.entity("base:almanac", {
+    components = { ["base:clock"] = { rate = 0.04 }, ["engine:position"] = at(0, 0) },
+    machine = "base:years",
+})
 
 local entities = {}
 local function place(name)
@@ -216,9 +241,19 @@ end
 place("almanac")
 register.scene("base:realm", { entities = entities })
 
--- caravans: a surplus sends food to the next village, then the caravan is gone
+-- caravans: a surplus sends food to the next village, then the caravan is gone.
+-- The systems below walk it there while its machine counts the road.
+register.component("base:goal", { x = 0, z = 0, speed = 5 })
+for _, axis in ipairs({ "x", "z" }) do
+    register.system("base:walk_" .. axis, {
+        with = { place = "engine:position", goal = "base:goal" },
+        run = behavior.move { value = "place." .. axis, to = "goal." .. axis, speed = "goal.speed" },
+    })
+end
+
 for i, village in ipairs(villages) do
-    local v, w = village.name, villages[i % #villages + 1].name
+    local next_village = villages[i % #villages + 1]
+    local v, w = village.name, next_village.name
     register.machine(event(v .. "_trading"), {
         with = { road = "base:road" },
         initial = "travelling",
@@ -231,8 +266,13 @@ for i, village in ipairs(villages) do
         },
     })
     register.entity(event(v .. "_caravan"), {
-        components = { ["base:road"] = { pace = 0.4 } },
+        components = {
+            ["base:road"] = { pace = 0.4 },
+            ["engine:position"] = at(village.x, village.z),
+            ["base:goal"] = at(next_village.x, next_village.z),
+        },
         machine = event(v .. "_trading"),
+        look = event("caravan_" .. v),
     })
     register.rule(event(v .. "_sends_caravan"), { on = event(v .. "_surplus"), spawn = event(v .. "_caravan") })
     rule(v .. "_trade_with_" .. w, v .. "_caravan_reaches_" .. w, w .. "_gets_loot", w .. "_granary")
@@ -249,7 +289,11 @@ register.machine("base:cold", {
         thaw = { emit = "base:thaw", destroy = true },
     },
 })
-register.entity("base:frost", { components = { ["base:clock"] = { rate = 0.5 } }, machine = "base:cold" })
+register.entity("base:frost", {
+    components = { ["base:clock"] = { rate = 0.5 }, ["engine:position"] = at(0, 1.5) },
+    machine = "base:cold",
+    look = "base:frost",
+})
 register.scene("base:winter", { entities = { { name = "frost", type = "base:frost" } } })
 register.rule("base:winter_comes", { on = "base:first_snow", scene = "base:winter" })
 for _, village in ipairs(villages) do

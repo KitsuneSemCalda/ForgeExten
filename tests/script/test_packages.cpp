@@ -194,6 +194,48 @@ TEST_CASE("machines and rules stay in their package's namespace") {
     CHECK(contains(directory.error(), "namespace of package 'mod'"));
 }
 
+TEST_CASE("a look names a model file of a package") {
+    Directory directory;
+    directory.package("base", "register.entity('base:e', { components = {}, "
+                              "look = 'base:house' })");
+    directory.write("packages/base/models/house.glb", "");
+    directory.write("packages/mod/models/hut.glb", "");
+    directory.package("mod",
+                      "register.entity('mod:a', { components = {}, "
+                      "look = 'base:house' }) "
+                      "register.override.entity('base:e', "
+                      "{ look = 'mod:hut' })",
+                      "'base'");
+    const content::Content content = directory.load();
+    REQUIRE(content.models.size() == 2);
+    CHECK(content.models[0].name == "base:house");
+    CHECK(content.models[1].name == "mod:hut");
+    CHECK(content.models[1].path.ends_with("mod/models/hut.glb"));
+    CHECK(content.entities[0].look == 1u); // overridden
+    CHECK(content.entities[1].look == 0u);
+}
+
+TEST_CASE("a bad look stops the boot") {
+    Directory directory;
+    directory.write("outside.glb", "");
+    const auto with_look = [&](const std::string &look) {
+        directory.package("p", "register.entity('p:e', { components = {}, "
+                               "look = " +
+                                   look + " })");
+        return directory.error();
+    };
+    CHECK(contains(with_look("'p:nothing'"), "was not found"));
+    CHECK(contains(with_look("'q:nothing'"), "no package 'q'"));
+    CHECK(contains(with_look("'../x'"), "namespace:name"));
+    CHECK(contains(with_look("3"), "must be a string"));
+    fs::create_directories(directory.root / "packages/p/models");
+    fs::create_symlink(directory.root / "outside.glb",
+                       directory.root / "packages/p/models/link.glb");
+    CHECK(contains(with_look("'p:link'"), "leads outside"));
+    CHECK_THROWS(script::load_script(
+        "register.entity('t:e', { components = {}, look = 't:x' })"));
+}
+
 TEST_CASE("include runs files of the package") {
     Directory directory;
     directory.package("p", "include('sub/part.lua')");

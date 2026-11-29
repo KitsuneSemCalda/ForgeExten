@@ -24,6 +24,13 @@ std::array<float, 3> hue(std::uint32_t type) {
 
 } // namespace
 
+void Frame::include(const std::array<float, 3> &point, float radius) {
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        low[axis] = std::min(low[axis], point[axis] - radius);
+        high[axis] = std::max(high[axis], point[axis] + radius);
+    }
+}
+
 std::uint32_t grid_columns(std::uint32_t cells) {
     std::uint32_t columns = 1;
     while (columns * columns < cells) {
@@ -34,52 +41,73 @@ std::uint32_t grid_columns(std::uint32_t cells) {
 
 void layout(const content::Content &content,
             std::span<const runtime::EntityView> entities,
-            std::uint32_t columns, std::vector<Cube> &out) {
+            std::uint32_t columns, std::vector<Instance> &out) {
     out.clear();
     const float middle = static_cast<float>(columns - 1) / 2.0f;
     for (const runtime::EntityView &view : entities) {
-        const std::uint32_t column = view.entity.index % columns;
-        const std::uint32_t row = view.entity.index / columns;
+        const content::EntityType &type = content.entities[view.type];
+        std::array<float, 3> position{};
+        if (view.position) {
+            position = *view.position;
+        } else {
+            const std::uint32_t column = view.entity.index % columns;
+            const std::uint32_t row = view.entity.index / columns;
+            position = {(static_cast<float>(column) - middle) * spacing, 0.0f,
+                        (static_cast<float>(row) - middle) * spacing};
+        }
         float shade = 1.0f;
-        if (const auto machine = content.entities[view.type].machine) {
-            const auto states = content.machines[*machine].states.size();
+        if (type.machine) {
+            const auto states = content.machines[*type.machine].states.size();
             shade = 0.35f + 0.65f * static_cast<float>(view.state + 1) /
                                 static_cast<float>(states);
         }
-        const std::array<float, 3> color = hue(view.type);
+        // a model has colors of its own, so only the state shades it
+        const std::array<float, 3> color =
+            type.look ? std::array<float, 3>{1.0f, 1.0f, 1.0f} : hue(view.type);
         out.push_back(
-            {{(static_cast<float>(column) - middle) * spacing, 0.0f,
-              (static_cast<float>(row) - middle) * spacing},
+            {position,
              1.0f,
-             {color[0] * shade, color[1] * shade, color[2] * shade, 1.0f}});
+             {color[0] * shade, color[1] * shade, color[2] * shade, 1.0f},
+             type.look ? *type.look + 1 : 0});
     }
 }
 
-Matrix view_projection(std::uint32_t columns, float aspect) {
-    const float extent = static_cast<float>(columns) * spacing;
-    // the camera looks down at 45 degrees at the middle of the grid
+Matrix view_projection(const Frame &frame, float aspect) {
+    // the camera looks down at 45 degrees at the middle of the box
     const float focal = 1.0f / std::tan(0.4f); // about 46 degrees of view
     const float s = std::sqrt(0.5f);
-    // far enough for the corners of the grid to fit across and from top to
-    // bottom, with a small margin
-    const float half = extent / 2.0f;
-    const float distance =
-        half * std::max(focal / aspect + s, s * (focal + 1.0f)) * 1.05f + 1.0f;
+    std::array<float, 3> center{};
+    std::array<float, 3> half{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        center[axis] = (frame.low[axis] + frame.high[axis]) / 2.0f;
+        half[axis] = (frame.high[axis] - frame.low[axis]) / 2.0f;
+    }
+    // far enough for every corner to fit across and from top to bottom
+    const float across = half[0] * focal / aspect + s * (half[1] + half[2]);
+    const float upright = s * (half[1] + half[2]) * (focal + 1.0f);
+    const float distance = std::max(across, upright) * 1.05f + 1.0f;
     const float near_plane = 0.1f;
-    const float far_plane = distance * 2.0f + extent;
+    const float far_plane = distance * 2.0f + half[0] + half[1] + half[2];
     const float a = far_plane / (far_plane - near_plane);
     const float b = -near_plane * a;
     const float x = focal / aspect;
     const float y = -focal; // Vulkan's y points down
     // view: x' = x, y' = s*y - s*z, depth = -s*y - s*z + distance
-    return {x,       0.0f,   0.0f,
-            0.0f, // x column
-            0.0f,    y * s,  -s * a,
-            -s, // y column
-            0.0f,    -y * s, -s * a,
-            -s, // z column
-            0.0f,    0.0f,   a * distance + b,
-            distance}; // w column
+    Matrix result = {x,       0.0f,   0.0f,
+                     0.0f, // x column
+                     0.0f,    y * s,  -s * a,
+                     -s, // y column
+                     0.0f,    -y * s, -s * a,
+                     -s, // z column
+                     0.0f,    0.0f,   a * distance + b,
+                     distance}; // w column
+    // moves the center of the box to the origin first
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 3; ++column) {
+            result[12 + row] -= result[column * 4 + row] * center[column];
+        }
+    }
+    return result;
 }
 
 } // namespace forgeexten::render

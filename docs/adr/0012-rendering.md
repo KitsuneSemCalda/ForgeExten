@@ -1,7 +1,7 @@
 # 0012. Rendering with Vulkan-Hpp and SDL3
 
 - Date: 2026-11-29
-- Status: approved, implemented and tested on Linux. The window was opened on Wayland and an Iris Xe, without being looked at; the picture was checked offscreen.
+- Status: approved, implemented and tested on Linux. Appearance was later given to scripts by [ADR 0013](0013-models.md). The window was opened on Wayland and an Iris Xe, without being looked at; the picture was checked offscreen.
 
 ## Decision
 

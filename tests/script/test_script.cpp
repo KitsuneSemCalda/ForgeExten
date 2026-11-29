@@ -194,6 +194,23 @@ TEST_CASE("invalid registrations stop the boot with a message") {
     }
 }
 
+TEST_CASE("engine:position exists when named, and its namespace is taken") {
+    CHECK(script::load_script(header).components.size() == 2);
+    const content::Content content = script::load_script(
+        header + entity("['engine:position'] = { z = 3 }") +
+        "register.system('t:walk', { with = { p = 'engine:position', "
+        "c = 't:c' }, run = behavior.move { value = 'p.x', to = 'p.z', "
+        "speed = 'c.n' } })" +
+        "register.entity('t:f', { components = { ['engine:position'] = "
+        "{ z = 1 } } })");
+    REQUIRE(content.components.size() == 3);
+    CHECK(content.components[2].name == content::position_component);
+    CHECK(content.entities[0].components[0].values ==
+          std::vector<float>{0.0f, 0.0f, 3.0f});
+    CHECK(error_of("register.component('engine:position', {})")
+              .find("reserved") != std::string::npos);
+}
+
 TEST_CASE("fields cannot be supplied through a metatable") {
     const content::Content content = script::load_script(
         header +

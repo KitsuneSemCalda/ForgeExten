@@ -13,6 +13,9 @@ namespace forgeexten::content {
 
 // What scripts register, resident in C++ memory. Holds no Lua values.
 
+// The one component the engine defines: where an entity is, in meters.
+constexpr std::string_view position_component = "engine:position";
+
 using EventId = std::uint32_t;
 
 enum class FieldType { number, boolean };
@@ -78,10 +81,17 @@ struct ComponentValues {
     std::vector<float> values;
 };
 
+// A model file of a package. C++ reads it; scripts only name it.
+struct Model {
+    std::string name; // "package:name"
+    std::string path;
+};
+
 struct EntityType {
     std::string name;
     std::vector<ComponentValues> components;
     std::optional<std::uint32_t> machine; // index into Content::machines
+    std::optional<std::uint32_t> look;    // index into Content::models
 };
 
 // What the world can do about an event.
@@ -135,6 +145,7 @@ struct Content {
     std::vector<Machine> machines;
     std::vector<Rule> rules; // in registration order, which is delivery order
     std::vector<Scene> scenes;
+    std::vector<Model> models; // those that some entity looks like
 };
 
 // Position of the item called `name`, if any.

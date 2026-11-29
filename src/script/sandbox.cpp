@@ -62,16 +62,15 @@ sol::protected_function_result run_text(sol::state &lua, std::string_view code,
                            sol::load_mode::text);
 }
 
-// `relative` is like "doors/wooden.lua". The result stays inside the package,
-// even through symbolic links.
-std::string read_package_file(const Package &package,
-                              const std::string &relative) {
+// `relative` is like "doors/wooden.lua".
+fs::path package_file(const Package &package, const std::string &relative,
+                      std::string_view extension) {
     const std::string what = "package " + package.name + ": '" + relative + "'";
     std::string_view rest = relative;
-    if (!rest.ends_with(".lua")) {
-        fail(what + " must be a .lua file");
+    if (!rest.ends_with(extension)) {
+        fail(what + " must be a " + std::string(extension) + " file");
     }
-    rest.remove_suffix(4);
+    rest.remove_suffix(extension.size());
     for (std::size_t slash = rest.find('/'); slash != std::string_view::npos;
          slash = rest.find('/')) {
         if (!is_file_part(rest.substr(0, slash))) {
@@ -92,9 +91,15 @@ std::string read_package_file(const Package &package,
     if (inside.empty() || *inside.begin() == "..") {
         fail(what + " leads outside the package");
     }
-    std::ifstream stream(file, std::ios::binary);
+    return file;
+}
+
+std::string read_package_file(const Package &package,
+                              const std::string &relative) {
+    std::ifstream stream(package_file(package, relative, ".lua"),
+                         std::ios::binary);
     if (!stream) {
-        fail(what + " cannot be read");
+        fail("package " + package.name + ": '" + relative + "' cannot be read");
     }
     return {std::istreambuf_iterator<char>(stream), {}};
 }

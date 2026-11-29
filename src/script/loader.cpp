@@ -1,5 +1,6 @@
 #include "script/detail/loader.hpp"
 #include "script/detail/packages.hpp"
+#include "script/detail/sandbox.hpp"
 
 #include <algorithm>
 
@@ -41,7 +42,10 @@ void Loader::entity(const sol::object &name_value,
     content::EntityType type;
     type.name = new_name(entities_, name_value, "entity name");
     const Table table = read_table(definition, type.name);
-    reject_unknown_keys(table, type.name, {"components", "machine"});
+    reject_unknown_keys(table, type.name, {"components", "machine", "look"});
+    if (const auto look = take(table, "look"); !is_nil(look)) {
+        type.look = model_id(look, type.name + ".look");
+    }
     apply_components(type, take(table, "components"), type.name);
     if (const auto value = take(table, "machine"); !is_nil(value)) {
         const std::string what = type.name + ".machine";
@@ -76,8 +80,15 @@ void Loader::override_entity(const sol::object &name_value,
              std::string(owner) + "'");
     }
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"components"});
-    apply_components(content.entities[*index], take(table, "components"), name);
+    reject_unknown_keys(table, name, {"components", "look"});
+    const auto look = take(table, "look");
+    if (!is_nil(look)) {
+        content.entities[*index].look = model_id(look, name + ".look");
+    }
+    if (const auto components = take(table, "components");
+        is_nil(look) || !is_nil(components)) {
+        apply_components(content.entities[*index], components, name);
+    }
 }
 
 Aliases Loader::read_with(const sol::object &value, const std::string &what,
@@ -330,6 +341,9 @@ void Loader::finish() const {
 std::string Loader::new_name(NameIndex &existing, const sol::object &value,
                              const std::string &what) const {
     std::string name = read_name(value, what);
+    if (namespace_of(name) == "engine") {
+        fail(what + " '" + name + "': the engine namespace is reserved");
+    }
     if (package != nullptr && namespace_of(name) != package->name) {
         fail(what + " '" + name + "' must be in the namespace of package '" +
              package->name + "'");
@@ -370,13 +384,45 @@ void Loader::apply_components(content::EntityType &type,
     }
 }
 
+// engine:position comes into being the first time a script names it.
 ecs::ComponentId Loader::component_id(const std::string &name,
                                       const std::string &what) {
-    const auto id = position_of(components_, name);
-    if (!id) {
+    if (const auto id = position_of(components_, name)) {
+        return *id;
+    }
+    if (name != content::position_component) {
         fail(what + ": unknown component '" + name + "'");
     }
-    return *id;
+    content::ComponentType position{name, {}};
+    for (const char *axis : {"x", "y", "z"}) {
+        position.fields.push_back({axis, content::FieldType::number, 0.0f});
+    }
+    append(components_, content.components, std::move(position));
+    return *position_of(components_, name);
+}
+
+std::uint32_t Loader::model_id(const sol::object &value,
+                               const std::string &what) {
+    const std::string name = read_name(value, what);
+    if (const auto id = position_of(models_, name)) {
+        return *id;
+    }
+    const std::string_view owner = namespace_of(name);
+    const Package *found = nullptr;
+    if (packages != nullptr) {
+        for (const Package &candidate : *packages) {
+            if (candidate.name == owner) {
+                found = &candidate;
+            }
+        }
+    }
+    if (found == nullptr) {
+        fail(what + ": no package '" + std::string(owner) + "' for " + name);
+    }
+    const std::string file = "models/" + name.substr(owner.size() + 1) + ".glb";
+    append(models_, content.models,
+           content::Model{name, package_file(*found, file, ".glb").string()});
+    return *position_of(models_, name);
 }
 
 content::EventId Loader::event_id(const std::string &name) {

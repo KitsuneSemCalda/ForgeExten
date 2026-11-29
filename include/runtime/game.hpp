@@ -3,6 +3,7 @@
 #include "content/content.hpp"
 #include "ecs/world.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -31,6 +32,7 @@ struct EntityView {
     ecs::Entity entity;
     std::uint32_t type;  // index into content().entities
     std::uint32_t state; // of its machine; 0 without one
+    std::optional<std::array<float, 3>> position; // its engine:position
 };
 
 struct EmittedEvent {
@@ -130,6 +132,7 @@ class Game {
         SentEvent event;
     };
 
+    std::optional<ecs::ComponentId> position_; // engine:position, if used
     std::uint64_t now_ = 0;
     std::vector<Name> names_;  // per entity index
     std::vector<char> loaded_; // per scene: has entered the world before

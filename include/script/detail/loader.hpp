@@ -8,6 +8,7 @@
 #include "script/detail/values.hpp"
 
 #include <optional>
+#include <vector>
 
 namespace forgeexten::script {
 
@@ -23,6 +24,7 @@ class Loader {
   public:
     content::Content content;
     const Package *package = nullptr; // the one being loaded, if any
+    const std::vector<Package> *packages = nullptr; // all of them
 
     void component(const sol::object &name_value, const sol::object &fields);
 
@@ -45,7 +47,7 @@ class Loader {
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_;
+        events_, models_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -72,6 +74,9 @@ class Loader {
 
     ecs::ComponentId component_id(const std::string &name,
                                   const std::string &what);
+
+    // The model "package:name", found at models/name.glb of that package.
+    std::uint32_t model_id(const sol::object &value, const std::string &what);
 
     content::EventId event_id(const std::string &name);
 

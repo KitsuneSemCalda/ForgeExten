@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -98,9 +99,14 @@ void log_tick(runtime::Game &game, std::uint64_t tick) {
 // A window showing the world. Built at boot, so it may throw.
 class Display {
   public:
-    Display(runtime::Game &game, bool validate)
+    Display(runtime::Game &game, std::span<const render::Model> models,
+            bool validate)
         : window_("ForgeExten", {1280, 720}),
-          renderer_(window_, game.world().capacity(), validate) {
+          renderer_(window_, game.world().capacity(), validate, models) {
+        radius_.push_back(render::cube_model().radius);
+        for (const render::Model &model : models) {
+            radius_.push_back(model.radius);
+        }
         reserve(game.world().capacity());
     }
 
@@ -117,13 +123,19 @@ class Display {
             cells_ = std::max(cells_, view.entity.index + 1);
         }
         const std::uint32_t columns = render::grid_columns(cells_);
-        render::layout(game.content(), views_, columns, cubes_);
+        render::layout(game.content(), views_, columns, instances_);
+        // the frame only grows, so that the camera does not shake
+        for (const render::Instance &instance : instances_) {
+            frame_.include(instance.position,
+                           radius_[instance.model] * instance.size);
+        }
         const render::Size size = renderer_.size();
         const float aspect = size.height == 0
                                  ? 1.0f
                                  : static_cast<float>(size.width) /
                                        static_cast<float>(size.height);
-        if (!renderer_.draw(cubes_, render::view_projection(columns, aspect))) {
+        if (!renderer_.draw(instances_,
+                            render::view_projection(frame_, aspect))) {
             spdlog::error("rendering failed");
             failed_ = true;
             return false;
@@ -136,13 +148,15 @@ class Display {
   private:
     void reserve(std::uint32_t capacity) {
         views_.reserve(capacity);
-        cubes_.reserve(capacity);
+        instances_.reserve(capacity);
     }
 
     render::Window window_;
     render::Renderer renderer_;
     std::vector<runtime::EntityView> views_;
-    std::vector<render::Cube> cubes_;
+    std::vector<render::Instance> instances_;
+    std::vector<float> radius_; // per model
+    render::Frame frame_;
     std::uint32_t cells_ = 1;
     bool failed_ = false;
 };
@@ -213,7 +227,12 @@ int run(int argc, char **argv) {
     std::optional<Display> display;
     if (window) {
         try {
-            display.emplace(game, spdlog::should_log(spdlog::level::debug));
+            std::vector<render::Model> models;
+            for (const content::Model &model : game.content().models) {
+                models.push_back(render::load_model(model.path));
+            }
+            display.emplace(game, models,
+                            spdlog::should_log(spdlog::level::debug));
         } catch (const std::exception &error) {
             spdlog::error("no window: {}", error.what());
             return 1;

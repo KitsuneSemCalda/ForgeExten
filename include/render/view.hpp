@@ -10,32 +10,42 @@
 
 namespace forgeexten::render {
 
-// How the world looks while scripts say nothing about it: every entity is a
-// cube in a grid, colored by its type and shaded by its state. No graphics API
-// here.
+// Where and how each entity is drawn. No graphics API here.
 
-// One cube, as the shaders read it.
-struct Cube {
+// One thing to draw. The shaders read position, size and color.
+struct Instance {
     std::array<float, 3> position;
     float size;
-    std::array<float, 4> color;
+    std::array<float, 4> color; // multiplies the model's own
+    std::uint32_t model;        // 0 is the cube, then content().models in order
 };
 
 // Column-major, for Vulkan clip space: y points down and depth goes from 0
 // to 1.
 using Matrix = std::array<float, 16>;
 
+// The box that the camera has to show.
+struct Frame {
+    std::array<float, 3> low{-0.5f, -0.5f, -0.5f};
+    std::array<float, 3> high{0.5f, 0.5f, 0.5f};
+
+    // Grows the box to hold `radius` around `point`. It never shrinks.
+    void include(const std::array<float, 3> &point, float radius);
+};
+
 // Side of the square grid that has `cells` cells.
 std::uint32_t grid_columns(std::uint32_t cells);
 
-// Replaces `out`. An entity keeps its cell while `columns` stays. Allocates
+// Replaces `out`. An entity is drawn at its engine:position, or else in its
+// cell of a grid, which it keeps while `columns` stays. With a model, its state
+// shades the model; without one, it is a cube colored by its type. Allocates
 // only if `out` lacks room.
 void layout(const content::Content &content,
             std::span<const runtime::EntityView> entities,
-            std::uint32_t columns, std::vector<Cube> &out);
+            std::uint32_t columns, std::vector<Instance> &out);
 
-// A fixed camera, above and in front, that sees the whole grid. `aspect` is
-// width divided by height.
-Matrix view_projection(std::uint32_t columns, float aspect);
+// A fixed direction of view, from above and in front, far enough to see all of
+// `frame`. `aspect` is width divided by height.
+Matrix view_projection(const Frame &frame, float aspect);
 
 } // namespace forgeexten::render

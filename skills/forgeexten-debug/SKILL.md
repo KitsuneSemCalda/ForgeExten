@@ -16,7 +16,7 @@ Without `--ticks` the world never stops (60 ticks per second); as an agent alway
 - `[info] tick N: spawned name` and `destroyed name`. An entity not named by a scene shows as `type#index`.
 - `--debug` adds, for a targeted entity, an emitting one and a spawned one, `name state=...` and one line per component. It also prints `rule name sends event`. It does not print every tick, nor state changes that emit nothing.
 
-`--window` opens a window on the user's screen and needs Vulkan 1.3, so do not use it as an agent unless asked. `no window: ...` means video or Vulkan could not start; run without it. With `--debug`, `vulkan: ...` warnings are validation messages, which are engine bugs.
+`--window` opens a window on the user's screen and needs Vulkan 1.3, so do not use it as an agent unless asked. `no window: ...` means video or Vulkan could not start, or a model could not be read (`model <path> ...` says why); run without it. A missing model file stops the boot even without a window; its content is only read with one. With `--debug`, `vulkan: ...` warnings are validation messages, which are engine bugs.
 
 ## Boot errors
 
