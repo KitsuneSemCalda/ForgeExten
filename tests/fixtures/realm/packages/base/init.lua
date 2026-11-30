@@ -16,7 +16,7 @@ local villages = {
     { name = "blue", title = "Vila Azul", farm = 0.23, eat = 0.19, x = 0, z = -7 },
 }
 
-register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2 })
+register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2, at_once = 1000000 })
 register.component("base:clock", { now = 0, zero = 0, full = 1, rate = 1, at_once = 1000000 })
 register.component("base:road", { done = 0, there = 1, back = 0, pace = 0.3 })
 
@@ -82,15 +82,21 @@ for _, village in ipairs(villages) do
     local farm = behavior.move { value = "store.food", to = "store.full", speed = "store.farm" }
     local eat = behavior.move { value = "store.food", to = "store.empty", speed = "store.eat" }
     local burn = behavior.move { value = "store.food", to = "store.empty", speed = "store.spoil" }
-    local lean = { [loot] = "rich", [idle] = "stalled" }
+    -- what a caravan or a sacking brings fills the store before it is told
+    local fill = behavior.move { value = "store.food", to = "store.full", speed = "store.at_once" }
+    local lean = { [loot] = "filling", [idle] = "stalled" }
     local full = { [looted] = "burning", [idle] = "rich_untended" }
-    local bare = { [loot] = "gift_untended", [tended] = "farming" }
+    local bare = { [loot] = "filling_untended", [tended] = "farming" }
     local spare = { [looted] = "burning_untended", [tended] = "rich_again" }
     register.machine(event(v .. "_economy"), {
         with = store,
         initial = "farming",
         states = {
             farming = { run = farm, done = "rich", on = lean },
+            filling = { run = fill, done = "rich",
+                on = { [looted] = "burning", [idle] = "filling_untended" } },
+            filling_untended = { run = fill, done = "gift_untended",
+                on = { [looted] = "burning_untended", [tended] = "filling" } },
             rich = { emit = event(v .. "_surplus"), run = eat, done = "hungry", on = full },
             rich_again = { run = eat, done = "hungry", on = full },
             hungry = { emit = event(v .. "_hungry"), run = farm, done = "rich", on = lean },

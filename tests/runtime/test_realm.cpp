@@ -242,6 +242,22 @@ TEST_CASE("a sacking is forgotten after a while") {
     CHECK(realm.state("red_0005") == "heir");
 }
 
+TEST_CASE("a delivery fills an empty granary before it is called full") {
+    Realm realm;
+    realm.value("red_granary", "base:store", "food") = 0.0f;
+    realm.tell("red_granary", "base:red_gets_loot");
+    std::set<std::string> told;
+    for (int tick = 0; tick < 5; ++tick) {
+        realm.game.tick();
+        for (const runtime::EmittedEvent &event : realm.game.emitted()) {
+            told.insert(realm.game.content().events[event.event]);
+        }
+    }
+    CHECK(told.contains("base:red_surplus"));
+    CHECK_FALSE(told.contains("base:red_hungry"));
+    CHECK(realm.value("red_granary", "base:store", "food") > 0.9f);
+}
+
 TEST_CASE("walls hold or fall by the blow against their guard") {
     for (const auto &[blow, expected] :
          {std::pair{14.0f, "repelling_green"},
