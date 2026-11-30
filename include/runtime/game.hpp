@@ -65,6 +65,11 @@ struct Doing {
     std::uint32_t type;     // index into content().entities
 };
 
+// Appends to `out` the date of a tick: years and days counted from 1, and the
+// hour as a 24th of a day.
+void write_date(const content::Calendar &calendar, std::uint64_t tick,
+                fmt::memory_buffer &out);
+
 // A running game. Knows nothing about any particular kind of game.
 //
 // Entities act through their machines and tell the world by emitting events.

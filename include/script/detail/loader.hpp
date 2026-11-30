@@ -52,6 +52,8 @@ class Loader {
     void override_activity(const sol::object &machine, const sol::object &state,
                            const sol::object &text);
 
+    void calendar(const sol::object &name_value, const sol::object &definition);
+
     // Checks and links that need every registration to be in.
     void finish();
 

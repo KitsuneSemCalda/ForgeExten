@@ -4,6 +4,7 @@
 #include "script/detail/sandbox.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace forgeexten::script {
 
@@ -268,6 +269,51 @@ void Loader::machine(const sol::object &name_value,
         fail(name + ".initial cannot be a destroy state");
     }
     append(machines_, content.machines, std::move(result));
+}
+
+void Loader::calendar(const sol::object &name_value,
+                      const sol::object &definition) {
+    const std::string name = read_name(name_value, "calendar name");
+    if (package != nullptr && namespace_of(name) != package->name) {
+        fail("calendar " + name + " must be in the namespace of its package");
+    }
+    if (content.calendar) {
+        fail("calendar " + name + ": a game has only one calendar");
+    }
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name,
+                        {"ticks_per_day", "days_per_year", "text"});
+    // exact in a float, and small enough for the sums of a date
+    const auto count = [&](const char *key) {
+        const std::string what = name + "." + key;
+        const float value =
+            read_value(take(table, key), content::FieldType::number, what);
+        if (!(value >= 1.0f && value <= 1000000.0f) ||
+            value != std::floor(value)) {
+            fail(what + " must be a whole number from 1 to 1000000");
+        }
+        return static_cast<std::uint32_t>(value);
+    };
+    content::Calendar result;
+    result.ticks_per_day = count("ticks_per_day");
+    result.days_per_year = count("days_per_year");
+    const auto given = take(table, "text");
+    const std::string line = is_nil(given) ? "year {year}, day {day}, {hour}h"
+                                           : read_string(given, name + ".text");
+    const content::Sentence sentence = read_sentence(
+        sol::make_object(name_value.lua_state(), line), name + ".text");
+    result.texts = sentence.texts;
+    for (std::size_t i = 0; i < sentence.fields.size(); ++i) {
+        const std::string &part = sentence.fields[i];
+        if (sentence.percent[i] != 0 ||
+            (part != "year" && part != "day" && part != "hour")) {
+            fail(name + ".text: only year, day and hour can be shown");
+        }
+        result.parts.push_back(part == "year"  ? content::Calendar::Part::year
+                               : part == "day" ? content::Calendar::Part::day
+                                               : content::Calendar::Part::hour);
+    }
+    content.calendar = std::move(result);
 }
 
 void Loader::rule(const sol::object &name_value,

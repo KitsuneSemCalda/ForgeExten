@@ -71,6 +71,20 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
     }
 }
 
+// "tick N (date): line". The date is the world's, or the time run so far.
+void log_told(const content::Content &content, std::uint64_t tick,
+              std::string_view line) {
+    fmt::memory_buffer date;
+    if (content.calendar) {
+        runtime::write_date(*content.calendar, tick, date);
+    } else {
+        const runtime::WorldTime time = runtime::world_time(tick);
+        fmt::format_to(std::back_inserter(date), "{:02}:{:02}", time.minutes,
+                       time.seconds);
+    }
+    spdlog::info("tick {} ({}): {}", tick, view(date), line);
+}
+
 // What goes on in every tick, whether or not something happened in it.
 void log_doing(runtime::Game &game, std::uint64_t tick,
                std::vector<runtime::Doing> &doing) {
@@ -79,13 +93,11 @@ void log_doing(runtime::Game &game, std::uint64_t tick,
     }
     doing.reserve(game.world().capacity()); // grows only with the world
     game.doing(doing);
-    const runtime::WorldTime time = runtime::world_time(tick);
     for (const runtime::Doing &one : doing) {
         fmt::memory_buffer line;
         game.describe(one, line);
         if (line.size() > 0) {
-            spdlog::info("tick {} ({:02}:{:02}): {}", tick, time.minutes,
-                         time.seconds, view(line));
+            log_told(game.content(), tick, view(line));
         }
     }
 }
@@ -113,9 +125,7 @@ void log_tick(runtime::Game &game, std::uint64_t tick) {
             spdlog::log(level, "tick {}: {} ({})", tick,
                         content.events[event.event], view(name));
         } else if (line.size() > 0) {
-            const runtime::WorldTime time = runtime::world_time(tick);
-            spdlog::info("tick {} ({:02}:{:02}): {}", tick, time.minutes,
-                         time.seconds, view(line));
+            log_told(content, tick, view(line));
             spdlog::debug("  {} ({})", content.events[event.event], view(name));
         }
         log_state(game, event.entity, view(name));

@@ -64,6 +64,33 @@ next_step(std::chrono::steady_clock::time_point last,
     return now - next > step * max_late_steps ? now : next;
 }
 
+void write_date(const content::Calendar &calendar, std::uint64_t tick,
+                fmt::memory_buffer &out) {
+    const std::uint64_t days = tick / calendar.ticks_per_day;
+    const std::uint64_t year = days / calendar.days_per_year + 1;
+    const std::uint64_t day = days % calendar.days_per_year + 1;
+    const std::uint64_t hour =
+        tick % calendar.ticks_per_day * 24 / calendar.ticks_per_day;
+    const auto text = [&](std::string_view part) {
+        out.append(part.data(), part.data() + part.size());
+    };
+    for (std::size_t i = 0; i < calendar.parts.size(); ++i) {
+        text(calendar.texts[i]);
+        switch (calendar.parts[i]) {
+        case content::Calendar::Part::year:
+            fmt::format_to(std::back_inserter(out), "{}", year);
+            break;
+        case content::Calendar::Part::day:
+            fmt::format_to(std::back_inserter(out), "{}", day);
+            break;
+        case content::Calendar::Part::hour:
+            fmt::format_to(std::back_inserter(out), "{:02}", hour);
+            break;
+        }
+    }
+    text(calendar.texts.back());
+}
+
 Game::Game(content::Content content, std::uint32_t capacity)
     : content_(std::move(content)), world_(field_counts(content_), capacity),
       queued_(content_.events.size()), carried_(content_.events.size()),

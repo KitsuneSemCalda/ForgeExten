@@ -21,8 +21,8 @@ local wait, pass, title = realm.wait, realm.pass, realm.title
 -- The sheet. father and mother are codes; 0 is someone the story never met.
 register.component("base:person", {
     code = 0, village = 0, name = "", surname = "", female = false,
-    age = 0, oldest = 200, ageing = 0.0166667, -- a year a minute
-    lifespan = 80, -- the age at which old age takes them
+    age = 0, oldest = 200, ageing = 0.0068493, -- a year each 365 days
+    lifespan = 65, -- the age at which old age takes them
     father = 0, mother = 0, fortune = 0, noble_fortune = 60,
 })
 register.component("base:body", {
@@ -31,8 +31,9 @@ register.component("base:body", {
 })
 register.component("base:needs", {
     hunger = 0, thirst = 0, zero = 0, max = 100,
-    hunger_rate = 5, thirst_rate = 4, hungry = 60, thirsty = 60,
-    eating = 80, drinking = 120,
+    -- 60 is reached in a day; at table it goes in an hour or two
+    hunger_rate = 150, thirst_rate = 150, hungry = 60, thirsty = 60,
+    eating = 3600, drinking = 3600,
 })
 register.component("base:purse", {
     money = 40, zero = 0, max = 100, wage = 20, upkeep = 2, spending = 40,
@@ -244,7 +245,9 @@ local function life(v, office, id)
     -- asked by a child whether the office would be left empty
     local who = event(v .. "_who_is_" .. office)
 
-    states.idle = { when = urges(), on = merged(duties, harms, { [who] = "answering" }) }
+    -- night is for sleeping, though a call or a question still wakes
+    local dusk = { [event("dusk")] = "sleeping" }
+    states.idle = { when = urges(), on = merged(duties, harms, dusk, { [who] = "answering" }) }
     states.working = {
         when = {
             { value = "needs.thirst", at_least = "needs.thirsty", to = "drinking_at_work" },
@@ -252,7 +255,7 @@ local function life(v, office, id)
         },
         run = behavior.move { value = "purse.money", to = "purse.max", speed = "purse.wage" },
         done = "idle",
-        on = merged(duties, harms, { [who] = "answering_at_work" }),
+        on = merged(duties, harms, dusk, { [who] = "answering_at_work" }),
     }
     local has = event(v .. "_has_" .. office)
     states.answering = { emit = has, run = pass, done = "idle", on = harms }
@@ -266,7 +269,7 @@ local function life(v, office, id)
     -- a meal or a drink does not make anyone deaf: duties are heard and the
     -- child's question is answered
     local function at_table(answer)
-        return merged(duties, harms, { [who] = answer })
+        return merged(duties, harms, dusk, { [who] = answer })
     end
     states.eating = {
         run = behavior.move { value = "needs.hunger", to = "needs.zero", speed = "needs.eating" },
@@ -278,6 +281,11 @@ local function life(v, office, id)
         done = "idle",
         on = at_table("answering"),
     }
+
+    states.sleeping = {
+        on = merged(duties, harms, { [who] = "answering_asleep", [event("dawn")] = "idle" }),
+    }
+    states.answering_asleep = { emit = has, run = pass, done = "sleeping", on = harms }
 
     -- a drink does not end the shift
     states.drinking_at_work = {
@@ -508,6 +516,8 @@ local function doing_in(state, e)
         working = "trabalha (bolsa {money})",
         answering = "responde pelo posto",
         answering_at_work = "responde pelo posto",
+        answering_asleep = "responde pelo posto",
+        sleeping = "dorme",
         eating = "come (fome {hunger})",
         drinking = "bebe (sede {thirst})",
         drinking_at_work = "bebe no trabalho (sede {thirst})",
@@ -586,8 +596,9 @@ local function line_of(i, family, line, column, row)
                 ["base:person"] = {
                     code = code, village = i, name = someone[1], surname = line.surname,
                     female = female, age = someone[3], fortune = line.fortune or 0,
-                    -- no one is born, so a village keeps its healer past the hour
-                    lifespan = family == "healer" and someone[3] + 75 or 70 + (code * 13) % 20,
+                    -- no one is born, so a village keeps its healer for some seventy years
+                    lifespan = family == "healer" and someone[3] + 75
+                        or math.max(someone[3] + 8, 55 + (code * 13) % 20),
                     father = parent and not parent.female and parent.code or 0,
                     mother = parent and parent.female and parent.code or 0,
                 },
@@ -695,6 +706,8 @@ for _, village in ipairs(villages) do
     tell(v, { "merchant" }, v .. "_surplus", v .. "_surplus")
     tell(v, order, v .. "_someone_sick", v .. "_someone_sick")
     tell(v, order, v .. "_cure", v .. "_cure")
+    tell(v, order, "dusk", "dusk")
+    tell(v, order, "dawn", "dawn")
     tell(v, { "farmer", "soldier", "merchant" }, "blizzard", v .. "_frostbite")
     for _, other in ipairs(villages) do
         local w = other.name

@@ -517,6 +517,29 @@ TEST_CASE("an event line stands for what its entity was doing that tick") {
     CHECK(doing.size() == 1); // a hidden event says nothing, so "quiet" does
 }
 
+TEST_CASE("a calendar tells the date of a tick in the content's words") {
+    const auto date = [](std::uint64_t tick, const std::string &extra) {
+        const content::Content content = script::load_script(
+            "register.calendar('t:years', { ticks_per_day = 24, "
+            "days_per_year = 365" +
+            extra + " })");
+        REQUIRE(content.calendar.has_value());
+        fmt::memory_buffer out;
+        runtime::write_date(*content.calendar, tick, out);
+        return std::string(out.data(), out.size());
+    };
+    CHECK(date(0, "") == "year 1, day 1, 00h");
+    CHECK(date(675, "") == "year 1, day 29, 03h");
+    CHECK(date(24 * 365, "") == "year 2, day 1, 00h");
+    CHECK(date(675, ", text = 'dia {day} do ano {year}'") == "dia 29 do ano 1");
+    // the hour is a 24th of a day, however many ticks that is
+    const content::Content fine = script::load_script(
+        "register.calendar('t:c', { ticks_per_day = 48, days_per_year = 2 })");
+    fmt::memory_buffer out;
+    runtime::write_date(*fine.calendar, 48 * 2 + 30, out);
+    CHECK(std::string(out.data(), out.size()) == "year 2, day 1, 15h");
+}
+
 TEST_CASE("creating and destroying within capacity does not allocate") {
     // each entity lives one tick and its end creates the next one
     runtime::Game game(script::load_script(R"(

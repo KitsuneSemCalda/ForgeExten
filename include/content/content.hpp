@@ -179,6 +179,15 @@ struct Activity : Sentence {
     StateId state = 0;
 };
 
+// How ticks are told as dates. The text is texts[0] parts[0] texts[1] ...
+struct Calendar {
+    enum class Part : std::uint8_t { year, day, hour };
+    std::uint32_t ticks_per_day = 1;
+    std::uint32_t days_per_year = 1;
+    std::vector<std::string> texts;
+    std::vector<Part> parts;
+};
+
 struct Content {
     std::vector<ComponentType> components; // indexed by ecs::ComponentId
     std::vector<std::string> events;       // indexed by EventId
@@ -191,6 +200,7 @@ struct Content {
     std::vector<Model> models; // those that some entity looks like
     std::vector<Message> messages;
     std::vector<Activity> activities;
+    std::optional<Calendar> calendar;
 };
 
 // Position of the item called `name`, if any.

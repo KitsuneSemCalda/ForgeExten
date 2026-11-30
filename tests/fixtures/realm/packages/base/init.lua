@@ -6,6 +6,14 @@
 -- The scene sends no event: the history comes out of these.
 -- The people who carry these out are in npcs.lua.
 
+-- Time: one tick is one hour of this world. The engine runs 60 ticks a second
+-- and move speeds are per second, so a speed of 60 / n of the way takes n hours.
+register.calendar("base:years", {
+    ticks_per_day = 24,
+    days_per_year = 365,
+    text = "ano {year}, dia {day}, {hour}h",
+})
+
 -- A raid is won by numbers that travel with the events: the attack of the
 -- soldier who leads it against the guard of whoever holds the walls.
 -- Each village differs only in how fast it farms and eats.
@@ -307,6 +315,30 @@ register.machine("base:years", {
         ending = { emit = "base:first_snow", run = rewind, done = "autumn" },
     },
 })
+-- the sun: dawn at 6h, dusk at 18h, each half a state that rewinds (one hour)
+-- and then waits eleven
+register.component("base:day", { now = 0, zero = 0, full = 1, first = 9, rate = 5.5, at_once = 1000000 })
+local rewind_day = behavior.move { value = "day.now", to = "day.zero", speed = "day.at_once" }
+local half_day = behavior.move { value = "day.now", to = "day.full", speed = "day.rate" }
+register.machine("base:daylight", {
+    with = { day = "base:day" },
+    initial = "before_dawn",
+    states = {
+        before_dawn = {
+            run = behavior.move { value = "day.now", to = "day.full", speed = "day.first" },
+            done = "dawn",
+        },
+        dawn = { emit = "base:dawn", run = rewind_day, done = "day" },
+        day = { run = half_day, done = "dusk" },
+        dusk = { emit = "base:dusk", run = rewind_day, done = "night" },
+        night = { run = half_day, done = "dawn" },
+    },
+})
+register.entity("base:sun", {
+    components = { ["base:day"] = {}, ["engine:position"] = at(0, -1.5) },
+    machine = "base:daylight",
+})
+
 register.entity("base:almanac", {
     components = { ["base:clock"] = { rate = 0.04 }, ["engine:position"] = at(0, 0) },
     machine = "base:years",
@@ -333,6 +365,7 @@ for _, pair in ipairs(pairs_of_villages) do
     place(pair[1] .. "_" .. pair[2] .. "_envoys")
 end
 place("almanac")
+place("sun")
 
 -- caravans: a surplus sends food to the next village, then the caravan is gone.
 -- The systems below walk it there while its machine counts the road.
@@ -376,7 +409,7 @@ for _, name in ipairs(realm.people) do
 end
 register.scene("base:realm", { entities = entities })
 
--- winter: every so often the almanac pulls a scene in, and its frost, which
+-- storms: every couple of months the almanac pulls a scene in, and its frost, which
 -- burns full granaries, leaves by itself
 register.machine("base:cold", {
     with = clock,
@@ -416,7 +449,7 @@ for _, village in ipairs(villages) do
         hungry = "A " .. here .. " replanta o celeiro",
         stalled = "Os campos da " .. here .. " estão parados",
         famine = "A " .. here .. " passa fome com os campos parados",
-        -- a sacking or a blizzard
+        -- a sacking or a storm
         burning = "O celeiro da " .. here .. " sofre perdas",
         burning_untended = "O celeiro da " .. here .. " sofre perdas",
     }) do
@@ -494,5 +527,10 @@ for i, village in ipairs(villages) do
     tell(village.name .. "_caravan_reaches_" .. next_village.name,
         "Uma caravana da " .. village.title .. " chega à " .. next_village.title .. ".")
 end
-tell("first_snow", "Cai a primeira neve.")
-tell("blizzard", "Uma nevasca castiga o reino.")
+tell("first_snow", "O tempo vira.")
+tell("blizzard", "Uma tempestade castiga o reino.")
+tell("dawn", "Amanhece.")
+tell("dusk", "Anoitece.")
+register.activity("base:daylight", "before_dawn", "É madrugada.")
+register.activity("base:daylight", "day", "O sol está no céu.")
+register.activity("base:daylight", "night", "É noite.")

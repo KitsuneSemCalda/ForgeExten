@@ -1,7 +1,7 @@
 # 0018. World time in message lines
 
 - Date: 2026-11-30
-- Status: approved, implemented and tested.
+- Status: approved, implemented and tested. Amended by [ADR 0021](0021-calendar.md): a game with a calendar shows its date instead.
 
 ## Decision
 

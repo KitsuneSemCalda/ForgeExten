@@ -45,6 +45,7 @@ void open_api(sol::state &lua, Loader &loader) {
     bind("rule", &Loader::rule);
     bind("scene", &Loader::scene);
     bind("message", &Loader::message);
+    bind("calendar", &Loader::calendar);
     api.set_function(
         "activity",
         [&loader](sol::object machine, sol::object state, sol::object text) {

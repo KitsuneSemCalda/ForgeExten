@@ -164,6 +164,14 @@ To give each character values of its own, register one type per character (`demo
 - Every entity type using the machine needs exactly one component with each field. Register after the machine; a package speaks only for its own machines, and a mod changes a line with `register.override.activity`.
 - Output is large: lines are entities times ticks, 60 ticks a second.
 
+## Calendar
+
+`register.calendar(name, { ticks_per_day, days_per_year, text })` says what a tick is in the world, so the log dates lines by it instead of the time run. One per game, in the package's namespace, and it cannot be overridden.
+
+- Both numbers are whole, from 1 to 1000000. `text` is optional (default `"year {year}, day {day}, {hour}h"`) and shows only `{year}`, `{day}` (both from 1) and `{hour}` (a 24th of a day), at most 160 bytes.
+- It changes only how ticks are told. `move` speeds stay per real second at 60 ticks a second, so with one tick an hour, covering a range in `n` hours takes `speed = range * 60 / n`.
+- There is no built-in day or night: make an entity whose states emit them, and rules that tell whoever cares.
+
 ## Appearance
 
 Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.

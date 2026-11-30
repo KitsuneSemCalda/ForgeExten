@@ -156,6 +156,18 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {"register.message('t:x', 'a {n')", "braces hold a field name"},
         {"register.message('t:x', 'a {%}')", "braces hold a field name"},
         {"register.activity('t:no', 'a', 'x')", "unknown machine"},
+        {"register.calendar('t:c', { ticks_per_day = 0, days_per_year = 1 })",
+         "whole number"},
+        {"register.calendar('t:c', { ticks_per_day = 24 })", "days_per_year"},
+        {"register.calendar('t:c', { ticks_per_day = 24, days_per_year = 1.5 "
+         "})",
+         "whole number"},
+        {"register.calendar('t:c', { ticks_per_day = 24, days_per_year = 1, "
+         "text = '{month}' })",
+         "year, day and hour"},
+        {"register.calendar('t:c', { ticks_per_day = 1, days_per_year = 1 }) "
+         "register.calendar('t:d', { ticks_per_day = 1, days_per_year = 1 })",
+         "only one calendar"},
         {state("") + " register.activity('t:m', 'z', 'x')",
          "unknown state 'z'"},
         {state("") + " register.activity('t:m', 'a', 'x') "
