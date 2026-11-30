@@ -55,7 +55,11 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
         fmt::format_to(std::back_inserter(line), "  {} {}", name, type.name);
         for (std::size_t i = 0; i < type.fields.size(); ++i) {
             const float value = game.world().value(entity, id, i);
-            if (type.fields[i].type == content::FieldType::boolean) {
+            if (type.fields[i].type == content::FieldType::text) {
+                fmt::format_to(std::back_inserter(line), " {}={}",
+                               type.fields[i].name,
+                               content.texts[static_cast<std::size_t>(value)]);
+            } else if (type.fields[i].type == content::FieldType::boolean) {
                 fmt::format_to(std::back_inserter(line), " {}={}",
                                type.fields[i].name, value != 0.0f);
             } else {

@@ -121,7 +121,8 @@ To give each character values of its own, register one type per character (`demo
 
 - Names are `namespace:name` using `a-z`, `0-9` and `_`. A package registers only in its own namespace, and each name once.
 - Register before use: components, then machines and systems, then entities, then scenes, then rules. Order inside `init.lua` matters.
-- `register.component(name, fields)`: each field is a number or a boolean, and the value given is its default. `{}` makes a tag. There are no strings, vectors or tables as fields.
+- `register.component(name, fields)`: each field is a number, a boolean or a text, and the value given is its default. `{}` makes a tag. There are no vectors or tables as fields.
+- A text field (`name = ""`) is only there to be shown, in the `--debug` log: behaviors and `when` reject it and it never changes. At most 64 bytes, without control characters. For a character sheet, give each character its own type: `["demo:person"] = { name = "Ana", surname = "Moleiro" }`.
 - `register.machine(name, { with, initial, states })`:
   - `with` (optional) maps an alias to a component; behaviors refer to fields as `"alias.field"`. An entity using the machine must have these components.
   - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, when, run, done, emit, destroy }`, all optional.

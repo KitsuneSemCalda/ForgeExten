@@ -30,10 +30,11 @@ void Loader::component(const sol::object &name_value,
         if (!is_identifier(name)) {
             fail(what + ": field names use a-z, 0-9 and _");
         }
-        const content::FieldType kind = type_of(value) == sol::type::boolean
-                                            ? content::FieldType::boolean
-                                            : content::FieldType::number;
-        type.fields.push_back({name, kind, read_value(value, kind, what)});
+        const content::FieldType kind =
+            type_of(value) == sol::type::boolean  ? content::FieldType::boolean
+            : type_of(value) == sol::type::string ? content::FieldType::text
+                                                  : content::FieldType::number;
+        type.fields.push_back({name, kind, field_value(value, kind, what)});
     }
     append(components_, content.components, std::move(type));
 }
@@ -411,7 +412,7 @@ void Loader::apply_components(content::EntityType &type,
             if (!index) {
                 fail(where + " has unknown key '" + field + "'");
             }
-            entry->values[*index] = read_value(
+            entry->values[*index] = field_value(
                 value, component_type.fields[*index].type, where + "." + field);
         }
     }
@@ -456,6 +457,34 @@ std::uint32_t Loader::model_id(const sol::object &value,
     append(models_, content.models,
            content::Model{name, package_file(*found, file, ".glb").string()});
     return *position_of(models_, name);
+}
+
+float Loader::field_value(const sol::object &value, content::FieldType type,
+                          const std::string &what) {
+    if (type != content::FieldType::text) {
+        return read_value(value, type, what);
+    }
+    const std::string text = read_string(value, what);
+    if (text.size() > content::max_text_bytes) {
+        fail(what + " is longer than " +
+             std::to_string(content::max_text_bytes) + " bytes");
+    }
+    // a line break would forge lines of the log
+    for (const char c : text) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
+            fail(what + " cannot have control characters");
+        }
+    }
+    if (text.empty()) {
+        return 0.0f; // texts[0]
+    }
+    if (const auto id = position_of(texts_, text)) {
+        return static_cast<float>(*id);
+    }
+    const auto id = static_cast<std::uint32_t>(content.texts.size());
+    VERIFY(texts_.insert(text, id));
+    content.texts.push_back(text);
+    return static_cast<float>(id);
 }
 
 content::EventId Loader::event_id(const std::string &name) {

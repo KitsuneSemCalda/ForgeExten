@@ -103,7 +103,17 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {"register.component(7, {})", "must be a string"},
         {"register.component('t:c', {})", "already registered"},
         {"register.component('t:x')", "must be a table"},
-        {"register.component('t:x', { n = '1' })", "must be a number"},
+        {"register.component('t:x', { n = {} })", "must be a number"},
+        {"register.component('t:x', { n = string.rep('a', 65) })",
+         "longer than 64 bytes"},
+        {"register.component('t:x', { n = 'a\\nb' })", "control characters"},
+        {"register.component('t:x', { n = 'a' }) "
+         "register.entity('t:e', { components = { ['t:x'] = { n = 1 } } })",
+         "must be a string"},
+        {"register.component('t:x', { n = 'a' }) "
+         "register.system('t:s', { with = { x = 't:x' }, run = "
+         "behavior.move { value = 'x.n', to = 'x.n', speed = 'x.n' } })",
+         "number field"},
         {"register.component('t:x', { n = 0/0 })", "must be finite"},
         {"register.component('t:x', { n = 1e300 })", "must be finite"},
         {"register.component('t:x', { 1 })", "not a string"},
@@ -235,4 +245,25 @@ TEST_CASE("fields cannot be supplied through a metatable") {
         header +
         entity("['t:c'] = setmetatable({}, { __index = { n = 45 } })"));
     CHECK(content.entities[0].components[0].values[1] == 1.0f);
+}
+
+TEST_CASE("text fields are kept once and entities can have their own") {
+    const content::Content content = script::load_script(
+        "register.component('t:p', { name = '', family = 'Silva' }) "
+        "register.entity('t:a', { components = { "
+        "['t:p'] = { name = 'Ana' } } }) "
+        "register.entity('t:b', { components = { "
+        "['t:p'] = { name = 'João', family = 'Ana' } } })");
+    const auto text = [&](std::size_t entity, std::size_t field) {
+        const float value =
+            content.entities[entity].components[0].values[field];
+        return content.texts[static_cast<std::size_t>(value)];
+    };
+    REQUIRE(content.components[0].fields[0].type == content::FieldType::text);
+    CHECK(text(0, 0) == "Silva"); // fields are sorted: family, name
+    CHECK(text(0, 1) == "Ana");
+    CHECK(text(1, 0) == "Ana");
+    CHECK(text(1, 1) == "João");
+    CHECK(content.texts ==
+          std::vector<std::string>{"", "Silva", "Ana", "João"});
 }

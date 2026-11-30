@@ -47,7 +47,7 @@ class Loader {
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_;
+        events_, models_, texts_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -79,6 +79,10 @@ class Loader {
     std::uint32_t model_id(const sol::object &value, const std::string &what);
 
     content::EventId event_id(const std::string &name);
+
+    // The value of a field as the engine stores it. A text is kept once.
+    float field_value(const sol::object &value, content::FieldType type,
+                      const std::string &what);
 
     content::FieldRef field_ref(const BehaviorCall &call,
                                 const std::string &argument,

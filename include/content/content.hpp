@@ -18,7 +18,11 @@ constexpr std::string_view position_component = "engine:position";
 
 using EventId = std::uint32_t;
 
-enum class FieldType { number, boolean };
+// A text field holds an index into Content::texts: it is there to be shown, and
+// no behavior or condition reads it.
+enum class FieldType { number, boolean, text };
+
+constexpr std::size_t max_text_bytes = 64;
 
 struct Field {
     std::string name;
@@ -149,6 +153,7 @@ struct Scene {
 struct Content {
     std::vector<ComponentType> components; // indexed by ecs::ComponentId
     std::vector<std::string> events;       // indexed by EventId
+    std::vector<std::string> texts{""};    // of text fields, without repeats
     std::vector<EntityType> entities;
     std::vector<System> systems; // in registration order, which is run order
     std::vector<Machine> machines;
