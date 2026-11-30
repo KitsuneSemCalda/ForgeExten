@@ -36,7 +36,7 @@ Check in this order, using the log:
 5. For movement: only the current state's `run`, or a system, moves values.
 6. The run was too short: raise `--ticks` (60 per second).
 7. An entity should react to another: that needs a `register.rule`; emitted events do not reach entities by themselves. `to` is the entity type.
-8. A reaction repeats unexpectedly: `emit` fires every time the state is entered. A missing second reaction: the same event emitted twice in one tick reaches the rules once.
+8. A reaction repeats unexpectedly: `emit` fires every time the state is entered. A missing second reaction: an event reaches the rules once a tick; several emissions before that count as one, and a later one is answered on the next tick. A state that never shows: a condition held as it was entered and moved the entity on.
 9. Systems run after the states, in registration order.
 10. `entity capacity ... exceeded` again and again: something is spawned and never destroyed.
 

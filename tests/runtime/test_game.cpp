@@ -189,15 +189,29 @@ TEST_CASE("a targeted event reaches only its target") {
     CHECK(door.state(reused) == "closed");
 }
 
-TEST_CASE("a rule answers an emitted event on the next tick") {
+namespace {
+
+content::EventId event_named(runtime::Game &game, const std::string &name) {
+    for (content::EventId i = 0; i < game.content().events.size(); ++i) {
+        if (game.content().events[i] == name) {
+            return i;
+        }
+    }
+    FAIL("unknown event ", name);
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("a rule answers an emitted event in the same tick") {
     Door door;
     const ecs::Entity bell = door.spawn("base:bell");
     door.game.send(door.interact);
-    CHECK(door.ticks_until_event(120) == 30);
     CHECK(door.state(bell) == "quiet");
-    door.game.tick();
+    CHECK(door.ticks_until_event(120) == 30);
+    // told on the tick the door opened; it starts to move on the next one
     CHECK(door.state(bell) == "striking");
-    CHECK(door.ticks_until_event(120) == 14);
+    CHECK(door.ticks_until_event(120) == 15);
     CHECK(door.game.emitted().front().entity == bell);
     CHECK(door.game.emitted().front().event == door.rang);
 }
@@ -212,8 +226,7 @@ TEST_CASE("a rule reaches only entities of its type") {
     const ecs::Entity first = game.spawn(0);
     const ecs::Entity twin = game.spawn(1);
     game.send(named(game.content(), "t:start"));
-    game.tick();
-    CHECK(game.state(twin) == "a"); // not before the next tick
+    CHECK(game.state(twin) == "a"); // from outside: not before a tick
     game.tick();
     CHECK(game.state(twin) == "b");
     CHECK(game.state(first) == "a");
@@ -243,7 +256,8 @@ TEST_CASE("the same event emitted twice in a tick reaches the rules once") {
     CHECK(game.state(counter) == "s1");
 }
 
-TEST_CASE("entities and rules that feed each other advance once per tick") {
+TEST_CASE(
+    "entities and rules that feed each other stop at a repeat each tick") {
     runtime::Game game(
         thing("{ a = { emit = 't:a', on = { ['t:go'] = 'b' } }, "
               "b = { emit = 't:b', on = { ['t:go'] = 'a' } } }",
@@ -255,10 +269,49 @@ TEST_CASE("entities and rules that feed each other advance once per tick") {
     const ecs::Entity entity = game.spawn(0);
     game.send(named(game.content(), "t:go"));
     CHECK(game.state(entity) == "b");
-    for (int i = 0; i < 10; ++i) {
+    game.tick();
+    const long before = allocations;
+    for (int i = 0; i < 100; ++i) {
         game.tick();
-        CHECK(game.emitted().size() == 1);
+        // to a and back to b, and the repeated t:b waits for the next tick
+        CHECK(game.state(entity) == "b");
+        CHECK(game.emitted().size() == 2);
     }
+    const long after = allocations;
+    CHECK(after == before);
+}
+
+TEST_CASE("a repeated event reaches the rules next tick, with its value") {
+    runtime::Game game(script::load_script(R"(
+        register.component('t:v', { kept = 0, small = 3, big = 7 })
+        register.machine('t:send', { with = { v = 't:v' }, initial = 'a',
+            states = {
+                a = { on = { ['t:go'] = 'b' } },
+                b = { emit = { name = 't:hit', carry = 'v.small' },
+                      on = { ['t:again'] = 'c' } },
+                c = { emit = { name = 't:hit', carry = 'v.big' } } } })
+        register.machine('t:hear', { with = { v = 't:v' }, initial = 'a',
+            states = {
+                a = { on = { ['t:heard'] = { to = 'b', store = 'v.kept' } } },
+                b = { on = { ['t:heard'] = { to = 'a', store = 'v.kept' } } } } })
+        register.entity('t:sender', { components = { ['t:v'] = {} },
+            machine = 't:send' })
+        register.entity('t:ear', { components = { ['t:v'] = {} },
+            machine = 't:hear' })
+        register.rule('t:r1', { on = 't:hit', send = 't:heard', to = 't:ear' })
+        register.rule('t:r2', { on = 't:hit', send = 't:again', to = 't:sender' })
+    )"),
+                       2);
+    const ecs::Entity sender = game.spawn(0);
+    const ecs::Entity ear = game.spawn(1);
+    game.send(event_named(game, "t:go"), sender);
+    game.tick();
+    CHECK(game.state(sender) == "c");
+    // fields are sorted by name: big, kept, small
+    CHECK(game.world().value(ear, 0, 1) == 3.0f);
+    game.tick();
+    CHECK(game.world().value(ear, 0, 1) == 7.0f);
+    CHECK(game.state(ear) == "a");
 }
 
 TEST_CASE("rules and systems run in registration order") {
@@ -312,7 +365,6 @@ TEST_CASE("a rule spawns one entity at the end of the tick, even when two "
     game.spawn(0);
     game.spawn(0);
     game.send(named(game.content(), "t:fire"));
-    game.tick();
     CHECK(game.spawned().empty());
     game.tick();
     REQUIRE(game.spawned().size() == 1);
@@ -337,8 +389,7 @@ TEST_CASE("a destroy state announces itself and the entity is gone") {
     CHECK(game.destroyed() == std::vector<ecs::Entity>{entity});
     CHECK(game.emitted().size() == 1);
     CHECK(game.name(entity) == "t:thing");
-    game.tick(); // the rule still hears it
-    CHECK(game.spawned().size() == 1);
+    CHECK(game.spawned().size() == 1); // the rule heard it
 }
 
 TEST_CASE("a rule adds a scene to the world, and its events count from there") {
@@ -360,18 +411,16 @@ TEST_CASE("a rule adds a scene to the world, and its events count from there") {
     for (int i = 0; i < 3; ++i) {
         game.tick(); // ticks 0, 1, 2: the event is sent on tick 2
     }
-    REQUIRE(game.sent().size() == 1);
-    CHECK(game.spawned().empty());
-    game.tick(); // tick 3: the rule answers
+    REQUIRE(game.sent().size() == 1); // and the rule answers on it
     REQUIRE(game.spawned().size() == 1);
     const ecs::Entity added = game.spawned().front();
     CHECK(game.name(added) == "new");
     CHECK(game.world().alive(old));
-    CHECK(game.now() == 4);
+    CHECK(game.now() == 3);
 
-    game.tick(); // tick 4
+    game.tick(); // tick 3
     CHECK(game.state(added) == "a");
-    game.tick(); // tick 5: one tick after the scene entered
+    game.tick(); // tick 4: one tick after the scene entered
     CHECK(game.state(added) == "b");
     CHECK(game.state(old) == "a");
 
@@ -492,22 +541,22 @@ TEST_CASE("a condition is checked before run, and its bound is inclusive") {
     CHECK(game.world().value(entity, 0, 2) == 2.0f); // n: run did not happen
 }
 
-TEST_CASE("the first condition that holds wins, one transition per tick") {
+TEST_CASE("the first condition that holds wins, and a chain runs at once") {
     runtime::Game game(
         counter("{ a = { when = { "
                 "{ value = 'v.n', at_least = 'v.five', to = 'c' }, "
                 "{ value = 'v.n', at_most = 'v.two', to = 'b' }, "
                 "{ value = 'v.n', at_most = 'v.five', to = 'c' } } }, "
-                "b = { when = { "
+                "b = { emit = 't:b', when = { "
                 "{ value = 'v.n', at_most = 'v.two', to = 'c' } } }, "
                 "c = {} }",
                 2),
         4);
     const ecs::Entity entity = game.spawn(0);
     game.tick();
-    CHECK(game.state(entity) == "b");
-    game.tick();
     CHECK(game.state(entity) == "c");
+    REQUIRE(game.emitted().size() == 1); // by way of b, not straight to c
+    CHECK(game.content().events[game.emitted().front().event] == "t:b");
 }
 
 TEST_CASE("conditions that lead to each other do not allocate or run away") {
@@ -525,8 +574,9 @@ TEST_CASE("conditions that lead to each other do not allocate or run away") {
     }
     const long after = allocations;
     CHECK(after == before);
-    CHECK(game.emitted().size() == 1);
-    CHECK(game.state(entity) == "b");
+    CHECK(game.emitted().size() == 2);
+    // as many states as the machine has: to b, back to a, and stop
+    CHECK(game.state(entity) == "a");
 }
 
 namespace {
@@ -548,16 +598,6 @@ register.entity('t:ear', { components = { ['t:v'] = { kept = -1 } },
     machine = 't:hear' })
 register.rule('t:r', { on = 't:hit', send = 't:heard', to = 't:ear' })
 )lua";
-
-content::EventId event_named(runtime::Game &game, const std::string &name) {
-    for (content::EventId i = 0; i < game.content().events.size(); ++i) {
-        if (game.content().events[i] == name) {
-            return i;
-        }
-    }
-    FAIL("unknown event ", name);
-    return 0;
-}
 
 } // namespace
 

@@ -13,7 +13,7 @@ Write content in the game's own package: `packages/<package>/init.lua`, or other
 
 - An **entity** reacts through its **machine**: it is in one state at a time.
 - Entities tell the **world** what happened by emitting events. They cannot reach each other directly.
-- The world answers with **rules** on the next tick: send an event to entities of one type, create an entity, or add a scene.
+- The world answers with **rules** within the same tick: send an event to entities of one type, create an entity, or add a scene.
 - Events from outside (today, those listed in a scene) reach entities at once.
 - The world has **no end**. The tick is only its step counter, and a scene adds to the world and never finishes it.
 
@@ -128,12 +128,12 @@ To give each character values of its own, register one type per character (`demo
   - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, when, run, done, emit, destroy }`, all optional.
   - `destroy = true`: the entity emits `emit`, if any, and ceases to exist at the end of the tick. Such a state has no `on`, `when`, `run` or `done`, and cannot be `initial`.
   - `on` maps an event name to the next state. A state ignores events it does not list. `{ to = state, store = "alias.field" }` instead of the state also writes the number the event carries into the field.
-  - `when` is a list of `{ value, at_least | at_most, to }`, so that field values choose the next state. `value` and the bound are `"alias.field"` number fields (a constant needs a field of its own), and both comparisons include the bound. They are checked every tick, before `run`, in the order written; the first that holds is taken. One comparison per entry: chain two states for "and".
+  - `when` is a list of `{ value, at_least | at_most, to }`, so that field values choose the next state. `value` and the bound are `"alias.field"` number fields (a constant needs a field of its own), and both comparisons include the bound. They are checked as soon as the state is entered by a transition, and every tick while in it, before `run`, in the order written; the first that holds is taken. A chain of conditions that hold runs at once, through at most as many states as the machine has, so states that lead to each other stop there until the next tick. One comparison per entry: chain two states for "and". A state meant to last must not have a condition that already holds.
   - `run` is a behavior executed every tick while in the state. `done` (needs `run`) is the state entered when the behavior finishes.
-  - `emit = { name = event, carry = "alias.field" }` sends the field's value with the event; `send` rules pass it on. Of several values in one tick, the largest is kept. Events from scenes carry none. This is how one entity's value (an attack) meets another's (a guard): store it, then compare with `when`.
+  - `emit = { name = event, carry = "alias.field" }` sends the field's value with the event; `send` rules pass it on. Of the values emitted before the rules answer, the largest is kept; an event emitted again after that waits for the next tick with its value. Events from scenes carry none. This is how one entity's value (an attack) meets another's (a guard): store it, then compare with `when`.
   - `emit` is an event emitted **every time** a transition enters the state. The initial state does not emit at spawn. If returning to a place must not announce it again, use a separate state without `emit`.
 - `register.entity(name, { components = { [component] = { field = value } }, machine = name })`. `machine` is optional, one per entity.
-- `register.rule(name, { on, ... })`: answers `on`, emitted by an entity or sent by a scene, on the next tick, with exactly one of:
+- `register.rule(name, { on, ... })`: answers `on`, emitted by an entity or sent by a scene, in the same tick, with exactly one of:
   - `send = event, to = type`: every entity of the type receives the event. `to` must have a machine.
   - `spawn = type`: one entity is created, in its initial state (which does not emit). It acts from the next tick.
   - `scene = name`: the scene's entities and events are added; what exists stays. It can be added again and again.
@@ -165,7 +165,12 @@ Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
 
 ## Order inside a tick
 
-Scene events that are due are applied first. Then rules answer the previous tick, states run (conditions, then `run`; one transition per entity per event, condition or `done`), systems run, and last entities are created and destroyed. What was emitted reaches the rules on the next tick; the same event emitted by several entities in one tick reaches them once, so it spawns one entity.
+Scene events that are due are applied first, and rules answer what waited. Then states run (conditions, then `run`), rules answer what the states emitted and what comes of that, systems run, and last entities are created and destroyed.
+
+- A cause and its effects share a tick: A emits, a rule sends, B changes state and emits, another rule answers.
+- Each event reaches the rules once a tick. Emitted again after that, it waits for the next tick, which is how entities that feed each other do not loop. Several entities emitting it before the rules answer count as one, so it spawns one entity.
+- An entity takes one transition per event delivered or `done`, followed by the conditions that hold. A state entered from the rules after the states ran starts its `run` on the next tick.
+- `done` still takes a tick: a state that only waits for `run` to finish is how to make something happen later.
 
 ## Behaviors
 

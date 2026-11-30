@@ -2,6 +2,7 @@
 
 - Date: 2026-11-29
 - Status: approved, implemented, tested and measured.
+- Amended by [ADR 0019](0019-same-tick-answers.md): rules and conditions now act within the tick.
 - Replaces, from ADR 0004: systems with `on`, the `swing`, `toggle`, `add` and `remove` behaviors, and "emitted events do not trigger systems". The rest of ADR 0004 stands.
 
 ## Decision

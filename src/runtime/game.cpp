@@ -10,6 +10,11 @@ namespace forgeexten::runtime {
 
 namespace {
 
+// where an event is in a tick
+constexpr std::uint8_t is_pending = 1;  // in pending_, not answered yet
+constexpr std::uint8_t is_answered = 2; // the rules have had it
+constexpr std::uint8_t is_deferred = 4; // in deferred_
+
 std::vector<std::size_t> field_counts(const content::Content &content) {
     std::vector<std::size_t> counts;
     for (const content::ComponentType &type : content.components) {
@@ -91,8 +96,8 @@ Game::Game(content::Content content, std::uint32_t capacity)
     loaded_.resize(content_.scenes.size());
     spawns_.reserve(content_.rules.size());
     scenes_.reserve(content_.rules.size());
-    current_.reserve(content_.events.size());
-    next_.reserve(content_.events.size());
+    pending_.reserve(content_.events.size());
+    deferred_.reserve(content_.events.size());
     reserve_buffers();
 }
 
@@ -242,38 +247,66 @@ bool Game::describe(const EmittedEvent &event, fmt::memory_buffer &out) const {
 }
 
 void Game::queue(content::EventId event, std::optional<float> value) {
-    if (value && (!carrying_[event] || *value > *carrying_[event])) {
-        carrying_[event] = value;
+    const bool repeated = (queued_[event] & is_answered) != 0;
+    std::optional<float> &carried =
+        repeated ? carrying_[event] : carried_[event];
+    if (value && (!carried || *value > *carried)) {
+        carried = value;
     }
-    if (queued_[event] == 0) {
-        queued_[event] = 1;
-        next_.push_back(event);
+    const std::uint8_t flag = repeated ? is_deferred : is_pending;
+    if ((queued_[event] & flag) == 0) {
+        queued_[event] |= flag;
+        (repeated ? deferred_ : pending_).push_back(event);
     }
 }
 
 void Game::enter(std::size_t machine, ecs::Entity entity,
                  content::StateId state) {
-    world_.value(entity, state_component(machine), 0) =
-        static_cast<float>(state);
-    if (content_.machines[machine].states[state].destroy) {
-        doomed_.push_back(entity);
+    const std::vector<content::State> &states =
+        content_.machines[machine].states;
+    // conditions that already hold are followed at once, through at most as
+    // many states as the machine has
+    for (std::size_t visited = 0; visited < states.size(); ++visited) {
+        world_.value(entity, state_component(machine), 0) =
+            static_cast<float>(state);
+        const content::State &entered = states[state];
+        if (entered.destroy) {
+            doomed_.push_back(entity); // has no conditions
+        }
+        if (entered.emit) {
+            announce(entity, entered);
+        }
+        const content::Condition *met = first_met(entity, entered);
+        if (met == nullptr) {
+            return;
+        }
+        state = met->target;
     }
-    const content::State &entered = content_.machines[machine].states[state];
-    const auto emit = entered.emit;
-    if (!emit) {
-        return;
+}
+
+const content::Condition *Game::first_met(ecs::Entity entity,
+                                          const content::State &state) {
+    for (const content::Condition &condition : state.when) {
+        if (holds(world_, entity, condition)) {
+            return &condition;
+        }
     }
+    return nullptr;
+}
+
+void Game::announce(ecs::Entity entity, const content::State &state) {
+    const content::EventId emit = *state.emit;
     std::optional<float> value;
-    if (entered.carry) {
-        value = at(world_, entity, *entered.carry);
+    if (state.carry) {
+        value = at(world_, entity, *state.carry);
     }
-    queue(*emit, value);
+    queue(emit, value);
     char &logged =
-        logged_[entity.index * content_.events.size() + std::size_t{*emit}];
+        logged_[entity.index * content_.events.size() + std::size_t{emit}];
     if (logged == 0) {
         logged = 1;
-        EmittedEvent event{entity, *emit, names_[entity.index].type};
-        if (const content::Message *found = message(*emit)) {
+        EmittedEvent event{entity, emit, names_[entity.index].type};
+        if (const content::Message *found = message(emit)) {
             const std::vector<content::FieldRef> &refs =
                 found->refs[event.type];
             for (std::size_t i = 0; i < refs.size(); ++i) {
@@ -284,7 +317,7 @@ void Game::enter(std::size_t machine, ecs::Entity entity,
     }
 }
 
-// At most one transition.
+// At most one transition for the event, then the conditions that hold.
 void Game::deliver(std::size_t machine, ecs::Entity entity,
                    content::EventId event, std::optional<float> value) {
     const auto current = static_cast<content::StateId>(
@@ -329,30 +362,37 @@ bool Game::run(const content::Behavior &behavior, ecs::Entity entity) {
         behavior);
 }
 
-void Game::apply_rules() {
-    for (const content::EventId event : current_) {
-        for (const content::Rule &rule : content_.rules) {
-            if (rule.on != event) {
-                continue;
-            }
-            if (const auto *send =
-                    std::get_if<content::SendAction>(&rule.action)) {
-                spdlog::debug("rule {} sends {}", rule.name,
-                              content_.events[send->event]);
-                const auto machine = content_.entities[send->to].machine;
-                VERIFY(machine.has_value());
-                // only the entities of the type, which share the machine
-                const ecs::ComponentId required[] = {state_component(*machine),
-                                                     type_component(send->to)};
-                broadcast(*machine, send->event, required, carried_[event]);
-            } else if (const auto *spawn =
-                           std::get_if<content::SpawnAction>(&rule.action)) {
-                spawns_.push_back(spawn->type);
-            } else {
-                scenes_.push_back(
-                    std::get<content::SceneAction>(rule.action).scene);
-            }
+void Game::apply_rules(content::EventId event) {
+    for (const content::Rule &rule : content_.rules) {
+        if (rule.on != event) {
+            continue;
         }
+        if (const auto *send = std::get_if<content::SendAction>(&rule.action)) {
+            spdlog::debug("rule {} sends {}", rule.name,
+                          content_.events[send->event]);
+            const auto machine = content_.entities[send->to].machine;
+            VERIFY(machine.has_value());
+            // only the entities of the type, which share the machine
+            const ecs::ComponentId required[] = {state_component(*machine),
+                                                 type_component(send->to)};
+            broadcast(*machine, send->event, required, carried_[event]);
+        } else if (const auto *spawn =
+                       std::get_if<content::SpawnAction>(&rule.action)) {
+            spawns_.push_back(spawn->type);
+        } else {
+            scenes_.push_back(
+                std::get<content::SceneAction>(rule.action).scene);
+        }
+    }
+}
+
+void Game::answer_events() {
+    // an event enters pending_ once a tick, which bounds the loop
+    for (; answered_ < pending_.size(); ++answered_) {
+        const content::EventId event = pending_[answered_];
+        queued_[event] = static_cast<std::uint8_t>(
+            (queued_[event] & is_deferred) | is_answered);
+        apply_rules(event);
     }
 }
 
@@ -370,8 +410,8 @@ void Game::tick() {
     }
     std::erase_if(due_, [this](const Due &due) { return due.tick <= now_; });
 
-    // the world: rules answer the events of the previous tick
-    apply_rules();
+    // the world: rules answer what waited and what came from outside
+    answer_events();
 
     // the entities: what each current state does
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
@@ -380,11 +420,9 @@ void Game::tick() {
             const auto id = static_cast<content::StateId>(
                 world_.value(entity, state_component(m), 0));
             const content::State &state = machine.states[id];
-            for (const content::Condition &condition : state.when) {
-                if (holds(world_, entity, condition)) {
-                    enter(m, entity, condition.target);
-                    return;
-                }
+            if (const content::Condition *met = first_met(entity, state)) {
+                enter(m, entity, met->target);
+                return;
             }
             if (state.run && run(*state.run, entity) && state.done) {
                 enter(m, entity, *state.done);
@@ -392,15 +430,20 @@ void Game::tick() {
         });
     }
 
+    answer_events();
+
     for (const content::System &system : content_.systems) {
         world_.each(system.with, system.without,
                     [&](ecs::Entity entity) { run(system.behavior, entity); });
     }
 
-    // what was emitted becomes visible, and reaches the rules next tick
-    current_.swap(next_);
-    next_.clear();
-    std::ranges::fill(queued_, 0);
+    // what was emitted becomes visible; what repeated waits for the next tick
+    pending_.swap(deferred_);
+    deferred_.clear();
+    answered_ = 0;
+    for (std::uint8_t &flags : queued_) {
+        flags = (flags & is_deferred) != 0 ? is_pending : 0;
+    }
     carried_.swap(carrying_);
     std::ranges::fill(carrying_, std::nullopt);
     emitted_.swap(emitting_);

@@ -62,7 +62,8 @@ register.machine("base:lamp_switch", {
 })
 
 -- a day and a night last a bit over three seconds each. The sunset must not
--- fall on the tick a batch is ready: the baker only hears of it a tick later.
+-- fall on the tick a batch is ready, or the order of the two events would
+-- decide whether the baker still collects it.
 register.entity("base:sun", {
     components = { ["base:timer"] = { rate = 0.3 } },
     machine = "base:sky",

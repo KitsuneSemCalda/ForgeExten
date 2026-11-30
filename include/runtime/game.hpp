@@ -61,7 +61,8 @@ struct EmittedEvent {
 // A running game. Knows nothing about any particular kind of game.
 //
 // Entities act through their machines and tell the world by emitting events.
-// The world answers through its rules on the next tick. The world has no end:
+// The world answers through its rules within the same tick, and each event
+// reaches them once a tick: a repeat waits for the next. The world has no end:
 // it only counts its steps.
 class Game {
   public:
@@ -79,13 +80,13 @@ class Game {
     std::uint64_t now() const { return now_; }
 
     // An event from outside the game. The target, or every entity when there is
-    // none, reacts at once; rules for the event act on the next tick.
+    // none, reacts at once; rules for the event act on the next tick() call.
     void send(content::EventId event,
               std::optional<ecs::Entity> target = std::nullopt);
 
-    // Advances one fixed step: sends the scene events that are due, applies
-    // the rules to the events of the previous tick, runs the current states and
-    // the systems, and last creates and destroys entities.
+    // Advances one fixed step: sends the scene events that are due, answers the
+    // events that wait, runs the current states, answers what they emitted,
+    // runs the systems, and last creates and destroys entities.
     void tick();
 
     // Appends to `out` the message of an emitted event. False when the event
@@ -125,7 +126,12 @@ class Game {
 
     void deliver(std::size_t machine, ecs::Entity entity,
                  content::EventId event, std::optional<float> value);
+    // Puts the entity in the state, and on through the conditions that hold.
     void enter(std::size_t machine, ecs::Entity entity, content::StateId state);
+    const content::Condition *first_met(ecs::Entity entity,
+                                        const content::State &state);
+    // Emits the event of a state just entered.
+    void announce(ecs::Entity entity, const content::State &state);
     // Calls deliver on every entity that has all of `required`.
     void broadcast(std::size_t machine, content::EventId event,
                    std::span<const ecs::ComponentId> required,
@@ -133,7 +139,9 @@ class Game {
     // Of the values an event carries in one tick, the largest stays.
     void queue(content::EventId event, std::optional<float> value);
     const content::Message *message(content::EventId event) const;
-    void apply_rules();
+    void apply_rules(content::EventId event);
+    // Applies the rules to every pending event, and to those that come of it.
+    void answer_events();
     bool run(const content::Behavior &behavior, ecs::Entity entity);
     void reserve_buffers();
 
@@ -141,10 +149,12 @@ class Game {
     ecs::World world_;
     // per machine: its state component, then its `with`
     std::vector<std::vector<ecs::ComponentId>> required_;
-    // events the rules will see this tick and the next, without repeats
-    std::vector<content::EventId> current_, next_;
-    std::vector<char> queued_; // per event: already in next_
-    // per event: what it carries to the rules of this tick and of the next
+    // events for the rules, without repeats: those of this tick, answered up to
+    // answered_, and those that repeated and wait for the next
+    std::vector<content::EventId> pending_, deferred_;
+    std::size_t answered_ = 0;
+    std::vector<std::uint8_t> queued_; // per event: where it is, as flags
+    // per event: what it carries to the rules, in pending_ and in deferred_
     std::vector<std::optional<float>> carried_, carrying_;
     std::vector<std::optional<std::uint32_t>> message_of_; // per event
     std::vector<EmittedEvent> emitted_, emitting_;
