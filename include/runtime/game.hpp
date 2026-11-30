@@ -58,6 +58,13 @@ struct EmittedEvent {
     std::array<float, content::max_message_fields> fields = {};
 };
 
+// An entity in a state that has something to say about itself.
+struct Doing {
+    ecs::Entity entity;
+    std::uint32_t activity; // index into content().activities
+    std::uint32_t type;     // index into content().entities
+};
+
 // A running game. Knows nothing about any particular kind of game.
 //
 // Entities act through their machines and tell the world by emitting events.
@@ -92,6 +99,13 @@ class Game {
     // Appends to `out` the message of an emitted event. False when the event
     // has none, and then `out` is left alone.
     bool describe(const EmittedEvent &event, fmt::memory_buffer &out) const;
+
+    // Replaces `out` with what the entities are doing now, machine by machine.
+    // Allocates only if `out` lacks room for world().capacity() entities.
+    void doing(std::vector<Doing> &out);
+
+    // Appends to `out` the sentence of an activity, with the values of now.
+    void describe(const Doing &doing, fmt::memory_buffer &out);
 
     // The name of the entity's current state, if it has a machine.
     std::optional<std::string_view> state(ecs::Entity entity);
@@ -157,6 +171,12 @@ class Game {
     // per event: what it carries to the rules, in pending_ and in deferred_
     std::vector<std::optional<float>> carried_, carrying_;
     std::vector<std::optional<std::uint32_t>> message_of_; // per event
+    // per machine, per state
+    std::vector<std::vector<std::optional<std::uint32_t>>> activity_of_;
+    // Appends `sentence`, with its fields read through `value(i, ref)`.
+    template <class Value>
+    void write(const content::Sentence &sentence, std::uint32_t type,
+               Value value, fmt::memory_buffer &out) const;
     std::vector<EmittedEvent> emitted_, emitting_;
     std::vector<char> logged_; // per entity and event: already in emitting_
     std::size_t emit_kinds_ = 0;

@@ -450,6 +450,56 @@ local words = {
 }
 
 local code = 0
+-- What someone in a state is doing. The state is "office_deed", or one of
+-- those of an heir.
+local function doing_in(state, e)
+    if state:match("^heir") then
+        return "aprende o ofício da família"
+    elseif state:match("^asking") then
+        return "pergunta quem ocupa o posto"
+    end
+    if state:match("^take_") then
+        return "se prepara para assumir o posto"
+    end
+    if state:match("^choosing_") then
+        return "escolhe seu caminho"
+    end
+    local deed = state:match("^%a+_(.+)$")
+    local deeds = {
+        idle = "descansa",
+        working = "trabalha (bolsa {money})",
+        answering = "responde pelo posto",
+        answering_at_work = "responde pelo posto",
+        eating = "come (fome {hunger})",
+        drinking = "bebe (sede {thirst})",
+        drinking_at_work = "bebe no trabalho (sede {thirst})",
+        struck = "enfrenta o golpe",
+        resisted = "apara o golpe",
+        wounded = "cai ferid" .. e,
+        bleeding = "sangra (vida {health})",
+        sick = "está doente (vida {health})",
+        critical = "está à beira da morte (vida {health})",
+        healing = "se recupera (vida {health})",
+        dead = "morre",
+        deciding = "pondera o que fazer",
+        weighing = "pesa a guerra",
+        war = "declara guerra",
+        buying = "compra grãos",
+        back = "volta aos campos",
+        loading = "carrega a caravana",
+        loading_waiting = "carrega a caravana",
+        departing = "despacha a caravana",
+        treating = "trata os doentes",
+        treating_waiting = "trata os doentes",
+        curing = "cura os doentes",
+    }
+    if deeds[deed] then
+        return deeds[deed]
+    end
+    assert(deed:match("^mustering") or deed:match("^ordering"), "no words for state " .. state)
+    return "reúne o exército"
+end
+
 local people = {} -- people[village]: { type, offices they may hold, heir }
 for _, village in ipairs(villages) do
     people[village.name] = {}
@@ -532,6 +582,9 @@ local function line_of(i, family, line, column, row)
         -- the story of this person
         local here, e = villages[i].title, female and "a" or "o"
         local who = "{name} {surname}"
+        for state in pairs(states) do
+            register.activity(event(name .. "_life"), state, who .. " " .. doing_in(state, e) .. ".")
+        end
         say(name .. "_wounded", who .. " cai ferid" .. e .. " na " .. here .. ".")
         say(name .. "_resisted", who .. " (guarda {guard}) apara o golpe dos saqueadores.")
         for _, office in ipairs(possible) do

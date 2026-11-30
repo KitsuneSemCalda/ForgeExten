@@ -157,15 +157,26 @@ struct Scene {
 constexpr std::size_t max_message_bytes = 160;
 constexpr std::size_t max_message_fields = 8;
 
-// The line the log shows for an event, instead of its name. It is
-// texts[0] fields[0] texts[1] ... fields[n-1] texts[n], each field read from
-// the entity that emitted the event. An empty line hides the event.
-struct Message {
-    EventId event;
+// A line for the log, about one entity. It is
+// texts[0] fields[0] texts[1] ... fields[n-1] texts[n].
+struct Sentence {
     std::vector<std::string> texts;
     std::vector<std::string> fields;
-    // per entity type, where each field is; empty for types that do not emit it
+    std::vector<std::uint8_t> percent; // per field: shown times 100
+    // per entity type, where each field is; empty for types it is not about
     std::vector<std::vector<FieldRef>> refs;
+};
+
+// The line the log shows for an event, instead of its name, about the entity
+// that emitted it. An empty line hides the event.
+struct Message : Sentence {
+    EventId event = 0;
+};
+
+// What the log says on every tick about each entity in a state of a machine.
+struct Activity : Sentence {
+    std::uint32_t machine = 0; // index into machines
+    StateId state = 0;
 };
 
 struct Content {
@@ -179,6 +190,7 @@ struct Content {
     std::vector<Scene> scenes;
     std::vector<Model> models; // those that some entity looks like
     std::vector<Message> messages;
+    std::vector<Activity> activities;
 };
 
 // Position of the item called `name`, if any.

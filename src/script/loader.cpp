@@ -371,8 +371,8 @@ void Loader::scene(const sol::object &name_value,
 
 void Loader::message(const sol::object &event, const sol::object &text) {
     const std::string name = new_name(messages_, event, "message event");
-    content::Message result =
-        read_message(event_id(name), text, "message " + name);
+    content::Message result{read_sentence(text, "message " + name),
+                            event_id(name)};
     VERIFY(messages_.insert(
         name, static_cast<std::uint32_t>(content.messages.size())));
     content.messages.push_back(std::move(result));
@@ -385,19 +385,73 @@ void Loader::override_message(const sol::object &event,
     if (!index) {
         fail("override: no message for '" + name + "'");
     }
+    check_may_override(name);
+    content::Message &message = content.messages[*index];
+    static_cast<content::Sentence &>(message) =
+        read_sentence(text, "message " + name);
+}
+
+void Loader::check_may_override(const std::string &name) const {
     const std::string_view owner = namespace_of(name);
     if (package == nullptr ||
         std::ranges::find(package->depends, owner) == package->depends.end()) {
         fail("override of '" + name + "' needs a package that depends on '" +
              std::string(owner) + "'");
     }
-    content.messages[*index] =
-        read_message(content.messages[*index].event, text, "message " + name);
 }
 
-content::Message Loader::read_message(content::EventId event,
-                                      const sol::object &text,
-                                      const std::string &what) const {
+content::Activity Loader::read_activity(const std::string &machine,
+                                        const sol::object &state,
+                                        const sol::object &text,
+                                        std::string &key) const {
+    const auto found = content::find_named(content.machines, machine);
+    if (!found) {
+        fail("activity: unknown machine '" + machine + "'");
+    }
+    const std::string local = read_string(state, "activity " + machine);
+    const auto at = content::find_named(content.machines[*found].states, local);
+    if (!at) {
+        fail("activity " + machine + ": unknown state '" + local + "'");
+    }
+    key = machine + "/" + local;
+    return {read_sentence(text, "activity " + key), *found,
+            static_cast<content::StateId>(*at)};
+}
+
+void Loader::activity(const sol::object &machine, const sol::object &state,
+                      const sol::object &text) {
+    const std::string name = read_name(machine, "activity machine");
+    std::string key;
+    content::Activity result = read_activity(name, state, text, key);
+    if (package != nullptr && namespace_of(name) != package->name) {
+        fail("activity " + key +
+             ": a package speaks only for its own "
+             "machines; use register.override.activity");
+    }
+    if (position_of(activities_, key)) {
+        fail("activity " + key + " is already registered");
+    }
+    VERIFY(activities_.insert(
+        key, static_cast<std::uint32_t>(content.activities.size())));
+    content.activities.push_back(std::move(result));
+}
+
+void Loader::override_activity(const sol::object &machine,
+                               const sol::object &state,
+                               const sol::object &text) {
+    const std::string name = read_name(machine, "override activity");
+    std::string key;
+    content::Activity result = read_activity(name, state, text, key);
+    const auto index = position_of(activities_, key);
+    if (!index) {
+        fail("override: no activity for '" + key + "'");
+    }
+    check_may_override(name);
+    content.activities[*index] = std::move(result);
+}
+
+content::Sentence Loader::read_sentence(const sol::object &text,
+                                        const std::string &what) const {
     const std::string line = read_string(text, what);
     if (line.size() > content::max_message_bytes) {
         fail(what + " is longer than " +
@@ -408,19 +462,27 @@ content::Message Loader::read_message(content::EventId event,
             fail(what + " cannot have control characters");
         }
     }
-    content::Message result{event, {}, {}, {}};
+    content::Sentence result;
     std::size_t start = 0;
     for (std::size_t open = line.find_first_of("{}"); open != std::string::npos;
          open = line.find_first_of("{}", start)) {
         const std::size_t close = line.find_first_of("{}", open + 1);
-        if (line[open] != '{' || close == std::string::npos ||
-            line[close] != '}' ||
-            !is_identifier(
-                std::string_view(line).substr(open + 1, close - open - 1))) {
+        std::string_view name;
+        bool percent = false;
+        if (line[open] == '{' && close != std::string::npos &&
+            line[close] == '}') {
+            name = std::string_view(line).substr(open + 1, close - open - 1);
+            percent = name.ends_with('%');
+            if (percent) {
+                name.remove_suffix(1);
+            }
+        }
+        if (name.empty() || !is_identifier(name)) {
             fail(what + ": braces hold a field name, as in {name}");
         }
         result.texts.push_back(line.substr(start, open - start));
-        result.fields.push_back(line.substr(open + 1, close - open - 1));
+        result.fields.emplace_back(name);
+        result.percent.push_back(percent ? 1 : 0);
         start = close + 1;
     }
     result.texts.push_back(line.substr(start));
@@ -431,19 +493,17 @@ content::Message Loader::read_message(content::EventId event,
     return result;
 }
 
-void Loader::link_message(content::Message &message) const {
-    const std::string what = "message " + content.events[message.event] + ": ";
-    message.refs.assign(content.entities.size(), {});
+template <class About>
+void Loader::link_sentence(content::Sentence &sentence, const std::string &what,
+                           About about) const {
+    sentence.refs.assign(content.entities.size(), {});
     for (std::size_t type = 0; type < content.entities.size(); ++type) {
         const content::EntityType &entity = content.entities[type];
-        if (!entity.machine ||
-            std::ranges::none_of(content.machines[*entity.machine].states,
-                                 [&](const content::State &state) {
-                                     return state.emit == message.event;
-                                 })) {
+        if (!entity.machine || !about(*entity.machine)) {
             continue;
         }
-        for (const std::string &name : message.fields) {
+        for (std::size_t i = 0; i < sentence.fields.size(); ++i) {
+            const std::string &name = sentence.fields[i];
             std::optional<content::FieldRef> found;
             for (const content::ComponentValues &entry : entity.components) {
                 const auto field = content::find_named(
@@ -460,14 +520,35 @@ void Loader::link_message(content::Message &message) const {
             if (!found) {
                 fail(what + entity.name + " has no field '" + name + "'");
             }
-            message.refs[type].push_back(*found);
+            if (sentence.percent[i] != 0 &&
+                content.components[found->component]
+                        .fields[found->field]
+                        .type != content::FieldType::number) {
+                fail(what + "{" + name + "%} needs a number field");
+            }
+            sentence.refs[type].push_back(*found);
         }
     }
 }
 
 void Loader::finish() {
     for (content::Message &message : content.messages) {
-        link_message(message);
+        link_sentence(message,
+                      "message " + content.events[message.event] + ": ",
+                      [&](std::uint32_t machine) {
+                          return std::ranges::any_of(
+                              content.machines[machine].states,
+                              [&](const content::State &state) {
+                                  return state.emit == message.event;
+                              });
+                      });
+    }
+    for (content::Activity &activity : content.activities) {
+        const content::Machine &of = content.machines[activity.machine];
+        link_sentence(
+            activity,
+            "activity " + of.name + "/" + of.states[activity.state].name + ": ",
+            [&](std::uint32_t machine) { return machine == activity.machine; });
     }
     const auto check_speed = [&](const content::Behavior &behavior,
                                  const std::string &user) {

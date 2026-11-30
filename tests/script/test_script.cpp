@@ -154,6 +154,19 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {state("on = { ['t:x'] = { to = 'a', store = 'c.z' } }"),
          "has no field 'z'"},
         {"register.message('t:x', 'a {n')", "braces hold a field name"},
+        {"register.message('t:x', 'a {%}')", "braces hold a field name"},
+        {"register.activity('t:no', 'a', 'x')", "unknown machine"},
+        {state("") + " register.activity('t:m', 'z', 'x')",
+         "unknown state 'z'"},
+        {state("") + " register.activity('t:m', 'a', 'x') "
+                     "register.activity('t:m', 'a', 'y')",
+         "already registered"},
+        {state("") + " register.entity('t:e', { components = { ['t:c'] = {} }, "
+                     "machine = 't:m' }) register.activity('t:m', 'a', '{z}')",
+         "has no field 'z'"},
+        {state("") + " register.entity('t:e', { components = { ['t:c'] = {} }, "
+                     "machine = 't:m' }) register.activity('t:m', 'a', '{b%}')",
+         "number field"},
         {"register.message('t:x', 'a } b')", "braces hold a field name"},
         {"register.message('t:x', string.rep('a', 161))",
          "longer than 160 bytes"},

@@ -46,12 +46,18 @@ class Loader {
     // Changes the message of an event of a dependency.
     void override_message(const sol::object &event, const sol::object &text);
 
+    void activity(const sol::object &machine, const sol::object &state,
+                  const sol::object &text);
+    // Changes the activity of a machine of a dependency.
+    void override_activity(const sol::object &machine, const sol::object &state,
+                           const sol::object &text);
+
     // Checks and links that need every registration to be in.
     void finish();
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_, texts_, messages_;
+        events_, models_, texts_, messages_, activities_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -84,12 +90,20 @@ class Loader {
 
     content::EventId event_id(const std::string &name);
 
-    // Splits the text of a message into literals and {field}s.
-    content::Message read_message(content::EventId event,
-                                  const sol::object &text,
-                                  const std::string &what) const;
-    // Finds, for each entity type that emits it, where each field is.
-    void link_message(content::Message &message) const;
+    // Splits a text into literals, {field}s and {field%}s.
+    content::Sentence read_sentence(const sol::object &text,
+                                    const std::string &what) const;
+    // Finds, for each entity type it is `about`, where each field is.
+    template <class About>
+    void link_sentence(content::Sentence &sentence, const std::string &what,
+                       About about) const;
+    // Fails unless the current package depends on the one that owns `name`.
+    void check_may_override(const std::string &name) const;
+    // The machine and state of an activity, and its key in activities_.
+    content::Activity read_activity(const std::string &machine,
+                                    const sol::object &state,
+                                    const sol::object &text,
+                                    std::string &key) const;
 
     // The value of a field as the engine stores it. A text is kept once.
     float field_value(const sol::object &value, content::FieldType type,

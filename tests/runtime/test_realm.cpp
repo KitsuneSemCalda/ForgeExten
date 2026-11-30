@@ -3,6 +3,7 @@
 #include "runtime/game.hpp"
 #include "script/script.hpp"
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -125,6 +126,33 @@ struct Realm {
 };
 
 } // namespace
+
+TEST_CASE("the realm has something to tell on every tick") {
+    Realm realm;
+    std::vector<runtime::Doing> doing;
+    for (int tick = 0; tick < 1200; ++tick) {
+        realm.game.tick();
+        doing.reserve(realm.game.world().capacity());
+        realm.game.doing(doing);
+        std::set<std::uint32_t> told;
+        for (const runtime::Doing &one : doing) {
+            told.insert(one.entity.index);
+        }
+        // everyone and everything that stays says what it is doing
+        for (const auto &[name, entity] : realm.people) {
+            CAPTURE(std::string(name));
+            CAPTURE(std::string(realm.game.state(entity).value_or("-")));
+            CHECK(told.contains(entity.index));
+        }
+    }
+    for (const char *name :
+         {"red_granary", "red_soldiers", "red_green_envoys"}) {
+        const ecs::Entity entity = realm.everything.at(name);
+        CHECK(std::ranges::any_of(doing, [&](const runtime::Doing &one) {
+            return one.entity.index == entity.index;
+        }));
+    }
+}
 
 TEST_CASE("everyone has a code and a sheet of their own") {
     Realm realm;

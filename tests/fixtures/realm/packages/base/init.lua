@@ -367,6 +367,67 @@ for _, village in ipairs(villages) do
     rule(village.name .. "_freezes", "blizzard", village.name .. "_is_looted", village.name .. "_granary")
 end
 
+-- what goes on in the villages, tick by tick
+for _, village in ipairs(villages) do
+    local v, here = village.name, village.title
+    local function doing(machine, state, text)
+        register.activity(event(v .. machine), state, text)
+    end
+    local food = " ({food%}% de comida)."
+    for state, text in pairs({
+        farming = "O celeiro da " .. here .. " enche",
+        filling = "O celeiro da " .. here .. " recebe mantimentos",
+        filling_untended = "O celeiro da " .. here .. " recebe mantimentos",
+        rich = "A " .. here .. " come da fartura",
+        rich_again = "A " .. here .. " come da fartura",
+        rich_untended = "A " .. here .. " come sem ninguém plantar",
+        gift_untended = "A " .. here .. " come sem ninguém plantar",
+        hungry = "A " .. here .. ", faminta, planta",
+        stalled = "Os campos da " .. here .. " estão parados",
+        famine = "A " .. here .. " passa fome com os campos parados",
+        burning = "O celeiro da " .. here .. " arde",
+        burning_untended = "O celeiro da " .. here .. " arde",
+    }) do
+        doing("_economy", state, text .. food)
+    end
+    doing("_army", "home", "O exército da " .. here .. " guarda a casa.")
+    doing("_army", "returned", "O exército da " .. here .. " guarda a casa.")
+    for _, w in ipairs(others(village)) do
+        doing("_army", "marching_on_" .. w,
+            "O exército da " .. here .. " marcha contra a " .. title(w) .. " ({done%}% do caminho).")
+        doing("_army", "striking_" .. w,
+            "O exército da " .. here .. " volta da " .. title(w) .. " (faltam {done%}%).")
+    end
+end
+for _, pair in ipairs(pairs_of_villages) do
+    local a, b = pair[1], pair[2]
+    local both = title(a) .. " e " .. title(b)
+    local function doing(state, text)
+        register.activity(event(a .. "_" .. b .. "_relation"), state, text)
+    end
+    -- a state that is timed has a second one, where it waits
+    local function lasting(state, text)
+        doing(state, text)
+        doing(state .. "_waiting", text)
+    end
+    doing("neutral", both .. " se observam.")
+    doing("wary", both .. " desconfiam uma da outra.")
+    lasting("truce", both .. " respeitam a trégua.")
+    for _, side in ipairs({ { a, b }, { b, a } }) do
+        local from, to = side[1], side[2]
+        doing(from .. "_heard", title(to) .. " ouve a declaração da " .. title(from) .. ".")
+        doing(from .. "_charms", title(from) .. " negocia com a " .. title(to) .. ".")
+        lasting(from .. "_raids", title(from) .. " está em guerra contra a " .. title(to) .. ".")
+        lasting(from .. "_grudge", title(from) .. " guarda rancor da " .. title(to) .. ".")
+    end
+end
+for i, village in ipairs(villages) do
+    local next_village = villages[i % #villages + 1]
+    register.activity(event(village.name .. "_trading"), "travelling",
+        "A caravana da " .. village.title .. " segue para a " .. next_village.title ..
+        " ({done%}% do caminho).")
+end
+
 -- what the log tells about the villages; people are told in npcs.lua
 local function tell(name, text)
     register.message(event(name), text)

@@ -71,6 +71,25 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
     }
 }
 
+// What goes on in every tick, whether or not something happened in it.
+void log_doing(runtime::Game &game, std::uint64_t tick,
+               std::vector<runtime::Doing> &doing) {
+    if (game.content().activities.empty()) {
+        return;
+    }
+    doing.reserve(game.world().capacity()); // grows only with the world
+    game.doing(doing);
+    const runtime::WorldTime time = runtime::world_time(tick);
+    for (const runtime::Doing &one : doing) {
+        fmt::memory_buffer line;
+        game.describe(one, line);
+        if (line.size() > 0) {
+            spdlog::info("tick {} ({:02}:{:02}): {}", tick, time.minutes,
+                         time.seconds, view(line));
+        }
+    }
+}
+
 void log_tick(runtime::Game &game, std::uint64_t tick) {
     const content::Content &content = game.content();
     for (const runtime::SentEvent &sent : game.sent()) {
@@ -182,6 +201,8 @@ class Display {
 void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
           Display *display) {
     auto due = std::chrono::steady_clock::now();
+    std::vector<runtime::Doing> doing;
+    doing.reserve(game.world().capacity());
     while (!ticks || game.now() < *ticks) {
         if (!ticks || display != nullptr) {
             std::this_thread::sleep_until(due);
@@ -190,6 +211,7 @@ void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
         const std::uint64_t tick = game.now();
         game.tick();
         log_tick(game, tick);
+        log_doing(game, tick, doing);
         if (display != nullptr && !display->show(game)) {
             return;
         }

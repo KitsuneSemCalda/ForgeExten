@@ -449,6 +449,45 @@ TEST_CASE("a tick is told as the time the world has run") {
     CHECK(runtime::world_time(75 * 3600 + 180).seconds == 3);
 }
 
+TEST_CASE("every entity tells what it is doing, tick by tick") {
+    runtime::Game game(script::load_script(R"(
+        register.component('t:v', { done = 0, there = 1, pace = 15, name = '' })
+        register.machine('t:walk', { with = { v = 't:v' }, initial = 'going',
+            states = {
+                going = { run = behavior.move { value = 'v.done',
+                    to = 'v.there', speed = 'v.pace' }, done = 'arrived' },
+                arrived = {} } })
+        register.entity('t:ana', {
+            components = { ['t:v'] = { name = 'Ana' } }, machine = 't:walk' })
+        register.activity('t:walk', 'going', '{name} walks ({done%}%).')
+    )"),
+                       2);
+    game.spawn(0);
+    std::vector<runtime::Doing> doing;
+    doing.reserve(2);
+    const auto told = [&] {
+        game.doing(doing);
+        std::string all;
+        for (const runtime::Doing &one : doing) {
+            fmt::memory_buffer line;
+            game.describe(one, line);
+            all.append(line.data(), line.size());
+        }
+        return all;
+    };
+    game.tick();
+    CHECK(told() == "Ana walks (25%).");
+    game.tick();
+    CHECK(told() == "Ana walks (50%).");
+    game.tick();
+    const long before = allocations;
+    game.doing(doing);
+    const long after = allocations;
+    CHECK(after == before);
+    game.tick();
+    CHECK(told().empty()); // a state without a sentence says nothing
+}
+
 TEST_CASE("creating and destroying within capacity does not allocate") {
     // each entity lives one tick and its end creates the next one
     runtime::Game game(script::load_script(R"(

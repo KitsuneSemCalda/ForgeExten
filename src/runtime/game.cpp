@@ -71,6 +71,13 @@ Game::Game(content::Content content, std::uint32_t capacity)
     for (std::uint32_t i = 0; i < content_.messages.size(); ++i) {
         message_of_[content_.messages[i].event] = i;
     }
+    for (const content::Machine &machine : content_.machines) {
+        activity_of_.emplace_back(machine.states.size());
+    }
+    for (std::uint32_t i = 0; i < content_.activities.size(); ++i) {
+        const content::Activity &activity = content_.activities[i];
+        activity_of_[activity.machine][activity.state] = i;
+    }
     std::vector<char> emits(content_.events.size());
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
         const content::Machine &machine = content_.machines[m];
@@ -218,32 +225,66 @@ const content::Message *Game::message(content::EventId event) const {
     return index ? &content_.messages[*index] : nullptr;
 }
 
-bool Game::describe(const EmittedEvent &event, fmt::memory_buffer &out) const {
-    const content::Message *found = message(event.event);
-    if (found == nullptr) {
-        return false;
-    }
+template <class Value>
+void Game::write(const content::Sentence &sentence, std::uint32_t type,
+                 Value value_of, fmt::memory_buffer &out) const {
     const auto text = [&](std::string_view part) {
         out.append(part.data(), part.data() + part.size());
     };
-    const std::vector<content::FieldRef> &refs = found->refs[event.type];
+    const std::vector<content::FieldRef> &refs = sentence.refs[type];
     for (std::size_t i = 0; i < refs.size(); ++i) {
-        text(found->texts[i]);
+        text(sentence.texts[i]);
         const content::Field &field =
             content_.components[refs[i].component].fields[refs[i].field];
-        const float value = event.fields[i];
+        const float value = value_of(i, refs[i]);
         if (field.type == content::FieldType::text) {
             text(content_.texts[static_cast<std::size_t>(value)]);
         } else if (field.type == content::FieldType::boolean) {
             text(value != 0.0f ? "true" : "false");
         } else {
             // whole numbers: an age of 47.9 is 47
+            const float shown =
+                sentence.percent[i] != 0 ? value * 100.0f : value;
             fmt::format_to(std::back_inserter(out), "{:.0f}",
-                           std::trunc(value));
+                           std::trunc(shown));
         }
     }
-    text(found->texts.back());
+    text(sentence.texts.back());
+}
+
+bool Game::describe(const EmittedEvent &event, fmt::memory_buffer &out) const {
+    const content::Message *found = message(event.event);
+    if (found == nullptr) {
+        return false;
+    }
+    // read when it was emitted
+    write(
+        *found, event.type,
+        [&](std::size_t i, content::FieldRef) { return event.fields[i]; }, out);
     return true;
+}
+
+void Game::describe(const Doing &doing, fmt::memory_buffer &out) {
+    VERIFY(doing.activity < content_.activities.size());
+    write(
+        content_.activities[doing.activity], doing.type,
+        [&](std::size_t, content::FieldRef ref) {
+            return at(world_, doing.entity, ref);
+        },
+        out);
+}
+
+void Game::doing(std::vector<Doing> &out) {
+    out.clear();
+    for (std::size_t m = 0; m < content_.machines.size(); ++m) {
+        world_.each(required_[m], {}, [&](ecs::Entity entity) {
+            const auto state = static_cast<std::size_t>(
+                world_.value(entity, state_component(m), 0));
+            if (const auto activity = activity_of_[m][state]) {
+                out.push_back({entity, *activity, names_[entity.index].type});
+            }
+        });
+    }
 }
 
 void Game::queue(content::EventId event, std::optional<float> value) {

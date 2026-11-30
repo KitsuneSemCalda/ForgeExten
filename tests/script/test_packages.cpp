@@ -284,6 +284,25 @@ TEST_CASE("one package does not see the globals of another") {
     CHECK(directory.load().components.size() == 1);
 }
 
+TEST_CASE("a dependent package rewrites an activity") {
+    const std::string base =
+        "register.machine('base:m', { initial = 'a', states = { a = {} } }) "
+        "register.activity('base:m', 'a', 'waits')";
+    const std::string override_call =
+        "register.override.activity('base:m', 'a', 'espera')";
+    Directory directory;
+    directory.package("base", base);
+    directory.package("mod", override_call, "'base'");
+    const content::Content content = directory.load();
+    REQUIRE(content.activities.size() == 1);
+    CHECK(content.activities[0].texts == std::vector<std::string>{"espera"});
+
+    Directory without;
+    without.package("base", base);
+    without.package("mod", override_call);
+    CHECK_THROWS_WITH(without.load(), doctest::Contains("depends on 'base'"));
+}
+
 TEST_CASE("a dependent package rewrites a message") {
     const std::string base = "register.message('base:hi', 'hello')";
     const std::string override_call =
