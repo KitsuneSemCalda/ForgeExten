@@ -13,7 +13,7 @@
 local villages = {
     { name = "red", title = "Vila Rubra", farm = 0.17, eat = 0.23, x = -7, z = 4 },
     { name = "green", title = "Vila Verde", farm = 0.31, eat = 0.13, x = 7, z = 4 },
-    { name = "blue", title = "Vila Azul", farm = 0.23, eat = 0.19, x = 0, z = -7 },
+    { name = "blue", title = "Vila Azul", farm = 0.23, eat = 0.25, x = 0, z = -7 },
 }
 
 register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2, at_once = 1000000 })
@@ -109,51 +109,76 @@ for _, village in ipairs(villages) do
         },
     })
 
-    -- army: one march at a time
-    local orders = {}
-    local army = { home = { on = orders }, returned = { emit = event(v .. "_army_home"), on = orders } }
+    -- one troop for each neighbour, each with one march at a time
     for _, w in ipairs(others(village)) do
-        orders[event(v .. "_march_on_" .. w)] = { to = "marching_on_" .. w, store = "host.attack" }
-        army["marching_on_" .. w] = {
-            emit = event(v .. "_army_left"),
-            run = behavior.move { value = "road.done", to = "road.there", speed = "road.pace" },
-            done = "striking_" .. w,
-        }
-        army["striking_" .. w] = {
-            emit = { name = event(v .. "_attacks_" .. w), carry = "host.attack" },
-            run = behavior.move { value = "road.done", to = "road.back", speed = "road.pace" },
-            done = "returned",
-        }
+        local troop = v .. "_army_" .. w
+        local orders = { [event(v .. "_march_on_" .. w)] = { to = "marching", store = "host.attack" } }
+        register.machine(event(troop), {
+            with = { road = "base:road", host = "base:host" },
+            initial = "home",
+            states = {
+                home = { on = orders },
+                marching = {
+                    emit = event(troop .. "_left"),
+                    run = behavior.move { value = "road.done", to = "road.there", speed = "road.pace" },
+                    done = "striking",
+                },
+                striking = {
+                    emit = { name = event(v .. "_attacks_" .. w), carry = "host.attack" },
+                    run = behavior.move { value = "road.done", to = "road.back", speed = "road.pace" },
+                    done = "returned",
+                },
+                returned = { emit = event(troop .. "_home"), on = orders },
+            },
+        })
     end
-    register.machine(event(v .. "_army"), {
-        with = { road = "base:road", host = "base:host" }, initial = "home", states = army,
-    })
 
-    -- walls: the soldier holds them while the army is home, else the militia
-    local guarded = { [event(v .. "_army_left")] = "unguarded" }
-    local unguarded = { [event(v .. "_army_home")] = "guarded" }
-    local walls = { guarded = { on = guarded }, unguarded = { on = unguarded } }
-    for _, name in ipairs({ "_guard_up", "_guard_down" }) do
-        guarded[event(v .. name)] = { to = "guarded", store = "walls.guard" }
-        unguarded[event(v .. name)] = { to = "unguarded", store = "walls.guard" }
+    -- walls: the soldier holds them with both troops home; a troop on the road
+    -- leaves them to the militia. The state says which troops are away.
+    local first, second = others(village)[1], others(village)[2]
+    local held_names = { "guarded", "away_" .. first, "away_" .. second, "unguarded" }
+    -- what each state becomes when a troop leaves or comes back
+    local after = {
+        guarded = { [first .. "_left"] = "away_" .. first, [second .. "_left"] = "away_" .. second },
+        ["away_" .. first] = { [first .. "_home"] = "guarded", [second .. "_left"] = "unguarded" },
+        ["away_" .. second] = { [second .. "_home"] = "guarded", [first .. "_left"] = "unguarded" },
+        unguarded = { [first .. "_home"] = "away_" .. second, [second .. "_home"] = "away_" .. first },
+    }
+    local suffix = {
+        guarded = "", ["away_" .. first] = "_out_" .. first,
+        ["away_" .. second] = "_out_" .. second, unguarded = "_away",
+    }
+    local walls = {}
+    -- news of the troops, heard in a held state or in the middle of a blow
+    local function news(held, target)
+        local on = {}
+        for change, next_held in pairs(after[held]) do
+            on[event(v .. "_army_" .. change)] = target(next_held)
+        end
+        return on
     end
-    for _, w in ipairs(others(village)) do
-        local attack = event(w .. "_attacks_" .. v)
-        local loot = { name = event(w .. "_loots_" .. v), carry = "walls.foe" }
-        for _, side in ipairs({
-            { state = guarded, held = "guarded", by = "walls.guard", id = w },
-            { state = unguarded, held = "unguarded", by = "walls.militia", id = w .. "_away" },
-        }) do
-            side.state[attack] = { to = "struck_by_" .. side.id, store = "walls.foe" }
-            walls["struck_by_" .. side.id] = {
-                when = { { value = "walls.foe", at_least = side.by, to = "falling_to_" .. side.id } },
+    for _, held in ipairs(held_names) do
+        walls[held] = { on = news(held, function(next_held) return next_held end) }
+        for _, name in ipairs({ "_guard_up", "_guard_down" }) do
+            walls[held].on[event(v .. name)] = { to = held, store = "walls.guard" }
+        end
+        local by = held == "guarded" and "walls.guard" or "walls.militia"
+        for _, w in ipairs(others(village)) do
+            local id = w .. suffix[held]
+            local loot = { name = event(w .. "_loots_" .. v), carry = "walls.foe" }
+            walls[held].on[event(w .. "_attacks_" .. v)] = { to = "struck_by_" .. id, store = "walls.foe" }
+            walls["struck_by_" .. id] = {
+                when = { { value = "walls.foe", at_least = by, to = "falling_to_" .. id } },
                 run = pass,
-                done = "repelling_" .. side.id,
+                done = "repelling_" .. id,
+                on = news(held, function(next_held) return "struck_by_" .. w .. suffix[next_held] end),
             }
-            walls["repelling_" .. side.id] = {
-                emit = event(v .. "_repels_" .. w), run = pass, done = side.held,
+            -- what these two had to say was said on entry
+            local moved_on = news(held, function(next_held) return next_held end)
+            walls["repelling_" .. id] = {
+                emit = event(v .. "_repels_" .. w), run = pass, done = held, on = moved_on,
             }
-            walls["falling_to_" .. side.id] = { emit = loot, run = pass, done = side.held }
+            walls["falling_to_" .. id] = { emit = loot, run = pass, done = held, on = moved_on }
         end
     end
     register.machine(event(v .. "_walls"), {
@@ -168,14 +193,16 @@ for _, village in ipairs(villages) do
         machine = event(v .. "_economy"),
         look = event("granary_" .. v),
     })
-    register.entity(event(v .. "_soldiers"), {
-        components = {
-            ["base:road"] = {}, ["base:host"] = {},
-            ["engine:position"] = at(village.x + 2.4, village.z),
-        },
-        machine = event(v .. "_army"),
-        look = event("soldiers_" .. v),
-    })
+    for k, w in ipairs(others(village)) do
+        register.entity(event(v .. "_soldiers_" .. w), {
+            components = {
+                ["base:road"] = {}, ["base:host"] = {},
+                ["engine:position"] = at(village.x + 2.4, village.z + (k - 1.5) * 1.2),
+            },
+            machine = event(v .. "_army_" .. w),
+            look = event("soldiers_" .. v),
+        })
+    end
     register.entity(event(v .. "_gate"), {
         components = {
             ["base:clock"] = {}, ["base:walls"] = {},
@@ -247,9 +274,11 @@ end
 -- the world: who hears what
 for _, village in ipairs(villages) do
     local v = village.name
-    rule(v .. "_left_walls", v .. "_army_left", v .. "_army_left", v .. "_gate")
-    rule(v .. "_back_at_walls", v .. "_army_home", v .. "_army_home", v .. "_gate")
     for _, w in ipairs(others(village)) do
+        for _, change in ipairs({ "_left", "_home" }) do
+            local news = v .. "_army_" .. w .. change
+            rule(news .. "_at_the_walls", news, news, v .. "_gate")
+        end
         local attack = v .. "_attacks_" .. w
         rule(attack .. "_at_the_gate", attack, attack, w .. "_gate")
         rule(v .. "_loot_from_" .. w, v .. "_loots_" .. w, v .. "_gets_loot", v .. "_granary")
@@ -295,7 +324,9 @@ local function place(name)
 end
 for _, village in ipairs(villages) do
     place(village.name .. "_granary")
-    place(village.name .. "_soldiers")
+    for _, w in ipairs(others(village)) do
+        place(village.name .. "_soldiers_" .. w)
+    end
     place(village.name .. "_gate")
 end
 for _, pair in ipairs(pairs_of_villages) do
@@ -378,25 +409,28 @@ for _, village in ipairs(villages) do
         farming = "O celeiro da " .. here .. " enche",
         filling = "O celeiro da " .. here .. " recebe mantimentos",
         filling_untended = "O celeiro da " .. here .. " recebe mantimentos",
-        rich = "A " .. here .. " come da fartura",
-        rich_again = "A " .. here .. " come da fartura",
-        rich_untended = "A " .. here .. " come sem ninguém plantar",
-        gift_untended = "A " .. here .. " come sem ninguém plantar",
-        hungry = "A " .. here .. ", faminta, planta",
+        rich = "A " .. here .. " consome o celeiro",
+        rich_again = "A " .. here .. " consome o celeiro",
+        rich_untended = "A " .. here .. " consome o celeiro sem ninguém plantar",
+        gift_untended = "A " .. here .. " consome o celeiro sem ninguém plantar",
+        hungry = "A " .. here .. " replanta o celeiro",
         stalled = "Os campos da " .. here .. " estão parados",
         famine = "A " .. here .. " passa fome com os campos parados",
-        burning = "O celeiro da " .. here .. " arde",
-        burning_untended = "O celeiro da " .. here .. " arde",
+        -- a sacking or a blizzard
+        burning = "O celeiro da " .. here .. " sofre perdas",
+        burning_untended = "O celeiro da " .. here .. " sofre perdas",
     }) do
         doing("_economy", state, text .. food)
     end
-    doing("_army", "home", "O exército da " .. here .. " guarda a casa.")
-    doing("_army", "returned", "O exército da " .. here .. " guarda a casa.")
     for _, w in ipairs(others(village)) do
-        doing("_army", "marching_on_" .. w,
-            "O exército da " .. here .. " marcha contra a " .. title(w) .. " ({done%}% do caminho).")
-        doing("_army", "striking_" .. w,
-            "O exército da " .. here .. " volta da " .. title(w) .. " (faltam {done%}%).")
+        local troop = "A tropa da " .. here
+        local waits = troop .. " destinada à " .. title(w) .. " guarda a casa."
+        doing("_army_" .. w, "home", waits)
+        doing("_army_" .. w, "returned", waits)
+        doing("_army_" .. w, "marching",
+            troop .. " marcha contra a " .. title(w) .. " ({done%}% do caminho).")
+        doing("_army_" .. w, "striking",
+            troop .. " volta da " .. title(w) .. " (faltam {done%}%).")
     end
 end
 for _, pair in ipairs(pairs_of_villages) do
@@ -436,8 +470,12 @@ for _, village in ipairs(villages) do
     local v, here = village.name, village.title
     tell(v .. "_surplus", "O celeiro da " .. here .. " está cheio.")
     tell(v .. "_hungry", "A " .. here .. " passa fome.")
-    tell(v .. "_army_left", "O exército da " .. here .. " deixa as muralhas.")
-    tell(v .. "_army_home", "O exército da " .. here .. " volta para casa.")
+    for _, w in ipairs(others(village)) do
+        tell(v .. "_army_" .. w .. "_left",
+            "A tropa da " .. here .. " parte contra a " .. title(w) .. ".")
+        tell(v .. "_army_" .. w .. "_home",
+            "A tropa da " .. here .. " volta da " .. title(w) .. " para casa.")
+    end
     for _, w in ipairs(others(village)) do
         local there = title(w)
         tell(v .. "_repels_" .. w, "A " .. here .. " rechaça o ataque da " .. there .. ".")

@@ -488,6 +488,35 @@ TEST_CASE("every entity tells what it is doing, tick by tick") {
     CHECK(told().empty()); // a state without a sentence says nothing
 }
 
+TEST_CASE("an event line stands for what its entity was doing that tick") {
+    runtime::Game game(script::load_script(R"(
+        register.machine('t:m', { initial = 'a', states = {
+            a = { on = { ['t:go'] = 'b' } },
+            b = { emit = 't:went', on = { ['t:go'] = 'c' } },
+            c = { emit = 't:hush' } } })
+        register.entity('t:e', { components = {}, machine = 't:m' })
+        register.message('t:went', 'went')
+        register.message('t:hush', '')
+        register.activity('t:m', 'b', 'there')
+        register.activity('t:m', 'c', 'quiet')
+    )"),
+                       2);
+    const ecs::Entity entity = game.spawn(0);
+    std::vector<runtime::Doing> doing;
+    doing.reserve(2);
+    game.send(event_named(game, "t:go"), entity);
+    game.tick();
+    game.doing(doing);
+    CHECK(doing.empty()); // "went" was said
+    game.tick();
+    game.doing(doing);
+    CHECK(doing.size() == 1); // "there"
+    game.send(event_named(game, "t:go"), entity);
+    game.tick();
+    game.doing(doing);
+    CHECK(doing.size() == 1); // a hidden event says nothing, so "quiet" does
+}
+
 TEST_CASE("creating and destroying within capacity does not allocate") {
     // each entity lives one tick and its end creates the next one
     runtime::Game game(script::load_script(R"(

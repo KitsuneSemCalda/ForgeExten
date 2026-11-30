@@ -138,6 +138,16 @@ TEST_CASE("the realm has something to tell on every tick") {
         for (const runtime::Doing &one : doing) {
             told.insert(one.entity.index);
         }
+        for (const runtime::EmittedEvent &event : realm.game.emitted()) {
+            fmt::memory_buffer line;
+            if (realm.game.describe(event, line) && line.size() > 0) {
+                CHECK_FALSE(
+                    std::ranges::any_of(doing, [&](const runtime::Doing &one) {
+                        return one.entity.index == event.entity.index;
+                    }));
+                told.insert(event.entity.index);
+            }
+        }
         // everyone and everything that stays says what it is doing
         for (const auto &[name, entity] : realm.people) {
             CAPTURE(std::string(name));
@@ -146,7 +156,7 @@ TEST_CASE("the realm has something to tell on every tick") {
         }
     }
     for (const char *name :
-         {"red_granary", "red_soldiers", "red_green_envoys"}) {
+         {"red_granary", "red_soldiers_green", "red_green_envoys"}) {
         const ecs::Entity entity = realm.everything.at(name);
         CHECK(std::ranges::any_of(doing, [&](const runtime::Doing &one) {
             return one.entity.index == entity.index;
@@ -310,7 +320,7 @@ TEST_CASE("the attack of the soldier reaches the walls of the other side") {
                         realm.value(soldier, "base:attributes", "dexterity"));
     realm.tell(soldier, "base:red_march_on_green");
     realm.run(20);
-    CHECK(realm.value("red_soldiers", "base:host", "attack") >= attack);
+    CHECK(realm.value("red_soldiers_green", "base:host", "attack") >= attack);
     for (int tick = 0;
          tick < 600 && realm.value("green_gate", "base:walls", "foe") == 0.0f;
          ++tick) {
@@ -353,6 +363,93 @@ TEST_CASE("a charming noble talks the other side round, once") {
             CHECK(realm.state(envoys).starts_with("red_raids"));
         }
     }
+}
+
+TEST_CASE("the fields are tended while another farmer can tend them") {
+    Realm realm;
+    // red_0004 is gone and the fields were left; red_0026 is well
+    REQUIRE(realm.game.world().destroy(realm.people.at("red_0004")));
+    realm.tell("red_granary", "base:red_fields_idle");
+    CHECK(realm.state("red_granary") == "stalled");
+    // a delivery moves the granary on, but only a farmer ends the neglect
+    const std::set<std::string_view> tended = {
+        "farming", "filling", "rich", "rich_again", "hungry", "burning"};
+    for (int tick = 0;
+         tick < 1500 && !tended.contains(realm.state("red_granary")); ++tick) {
+        realm.game.tick();
+    }
+    CHECK(tended.contains(realm.state("red_granary")));
+}
+
+TEST_CASE("a meal or a drink does not make someone deaf to a call") {
+    for (const char *pause : {"drinking", "eating"}) {
+        CAPTURE(std::string(pause));
+        const auto at_table = [&](Realm &realm, const char *id,
+                                  const std::string &office) {
+            const bool drink = std::string(pause) == "drinking";
+            realm.value(id, "base:needs", drink ? "thirst" : "hunger") = 90;
+            realm.value(id, "base:purse", "money") = 40;
+            realm.game.tick();
+            REQUIRE(realm.state(id) == office + "_" + pause);
+        };
+        Realm healer;
+        at_table(healer, "red_0009", "healer");
+        healer.tell("red_0009", "base:red_someone_sick");
+        CHECK(healer.state("red_0009") == "healer_treating");
+
+        Realm farmer; // asked whether the office would be left empty
+        at_table(farmer, "red_0026", "farmer");
+        farmer.tell("red_0026", "base:red_who_is_farmer");
+        CHECK(farmer.state("red_0026") == "farmer_answering");
+    }
+}
+
+TEST_CASE("a soldier who gets both orders sends both armies") {
+    Realm realm;
+    realm.tell("red_0007", "base:red_march_on_green");
+    realm.tell("red_0007", "base:red_march_on_blue");
+    realm.run(10);
+    CHECK(realm.state("red_soldiers_green") == "marching");
+    CHECK(realm.state("red_soldiers_blue") == "marching");
+}
+
+TEST_CASE("the walls know which of their armies are away") {
+    for (const auto &[away, expected] :
+         {std::pair{false, "struck_by_green"},
+          std::pair{true, "falling_to_green_out_blue"}}) {
+        Realm fresh; // between the militia and a soldier's guard
+        fresh.value("red_gate", "base:walls", "guard") = 18.0f;
+        if (away) {
+            fresh.tell("red_gate", "base:red_army_blue_left");
+        }
+        fresh.value("red_gate", "base:walls", "foe") = 15.0f;
+        fresh.tell("red_gate", "base:green_attacks_red"); // carries nothing
+        CHECK(fresh.state("red_gate") == expected);
+    }
+
+    Realm realm;
+    const auto after = [&](const char *event) {
+        realm.tell("red_gate", event);
+        return std::string(realm.state("red_gate"));
+    };
+    CHECK(after("base:red_army_green_left") == "away_green");
+    CHECK(after("base:red_army_blue_left") == "unguarded");
+    CHECK(after("base:red_army_green_home") == "away_blue");
+    // news of an army while the walls are being struck is not lost
+    realm.value("red_gate", "base:walls", "militia") = 99.0f;
+    CHECK(after("base:green_attacks_red") == "struck_by_green_out_blue");
+    realm.tell("red_gate", "base:red_army_blue_home");
+    realm.run(5);
+    CHECK(realm.state("red_gate") == "guarded");
+}
+
+TEST_CASE("old age takes someone and the child takes over") {
+    Realm realm;
+    realm.value("red_0004", "base:person", "age") =
+        realm.value("red_0004", "base:person", "lifespan");
+    realm.run(200);
+    CHECK_FALSE(realm.alive("red_0004"));
+    CHECK_FALSE(realm.state("red_0005").starts_with("heir"));
 }
 
 TEST_CASE("an office passes to a child, and without one it stays empty") {

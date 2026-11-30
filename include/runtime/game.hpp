@@ -100,7 +100,8 @@ class Game {
     // has none, and then `out` is left alone.
     bool describe(const EmittedEvent &event, fmt::memory_buffer &out) const;
 
-    // Replaces `out` with what the entities are doing now, machine by machine.
+    // Replaces `out` with what the entities are doing now, machine by machine,
+    // leaving out those whose event the last tick already told.
     // Allocates only if `out` lacks room for world().capacity() entities.
     void doing(std::vector<Doing> &out);
 
@@ -173,6 +174,7 @@ class Game {
     std::vector<std::optional<std::uint32_t>> message_of_; // per event
     // per machine, per state
     std::vector<std::vector<std::optional<std::uint32_t>>> activity_of_;
+    std::vector<char> told_; // per entity index, used by doing()
     // Appends `sentence`, with its fields read through `value(i, ref)`.
     template <class Value>
     void write(const content::Sentence &sentence, std::uint32_t type,

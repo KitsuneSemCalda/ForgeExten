@@ -114,6 +114,7 @@ void Game::reserve_buffers() {
     emitting_.reserve(emit_kinds_ * world_.capacity());
     logged_.resize(content_.events.size() * world_.capacity());
     names_.resize(world_.capacity());
+    told_.resize(world_.capacity());
     doomed_.reserve(world_.capacity());
     destroyed_.reserve(world_.capacity());
     spawned_.reserve(world_.capacity());
@@ -276,11 +277,21 @@ void Game::describe(const Doing &doing, fmt::memory_buffer &out) {
 
 void Game::doing(std::vector<Doing> &out) {
     out.clear();
+    std::ranges::fill(told_, 0);
+    for (const EmittedEvent &event : emitted_) {
+        const content::Message *found = message(event.event);
+        // an empty line hides the event, so it tells nothing
+        if (found != nullptr &&
+            (!found->fields.empty() || !found->texts.front().empty())) {
+            told_[event.entity.index] = 1;
+        }
+    }
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
         world_.each(required_[m], {}, [&](ecs::Entity entity) {
             const auto state = static_cast<std::size_t>(
                 world_.value(entity, state_component(m), 0));
-            if (const auto activity = activity_of_[m][state]) {
+            const auto activity = activity_of_[m][state];
+            if (activity && told_[entity.index] == 0) {
                 out.push_back({entity, *activity, names_[entity.index].type});
             }
         });

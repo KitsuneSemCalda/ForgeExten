@@ -10,7 +10,7 @@ Only events had lines, so the log jumped from one to the next and said nothing a
 
 ## Decision
 
-- `register.activity(machine, state, text)` is a sentence about an entity in that state. `run` writes one line per such entity on every tick, `tick N (MM:SS): text`, after the lines of the events.
+- `register.activity(machine, state, text)` is a sentence about an entity in that state. `run` writes one line per such entity on every tick, `tick N (MM:SS): text`, after the lines of the events. An entity whose event had a line that tick is left out: the first version told it twice.
 - Values are read at the end of the tick. `{field%}` shows a number field times 100, in activities and messages.
 - A game with activities always writes them; there is no option.
 - `register.override.activity` lets a dependent package rewrite one.
@@ -33,7 +33,7 @@ Only events had lines, so the log jumped from one to the next and said nothing a
 
 ## Measured
 
-i5-1135G7, GCC 16.2.1, xmake release. The realm writes 40 to 44 lines a tick: 8.2 million lines and 538 MB for 216 000 ticks, in 10.0 s through a pipe, against about 1.1 s without activities.
+i5-1135G7, GCC 16.2.1, xmake release. The realm writes 40 to 44 lines a tick: 8.2 million lines and 538 MB (before event lines replaced activity lines) for 216 000 ticks, in 10.0 s through a pipe, against about 1.1 s without activities.
 
 Not covered: a terminal as the output, memory use, larger worlds.
 

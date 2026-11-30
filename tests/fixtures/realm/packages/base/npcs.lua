@@ -22,6 +22,7 @@ local wait, pass, title = realm.wait, realm.pass, realm.title
 register.component("base:person", {
     code = 0, village = 0, name = "", surname = "", female = false,
     age = 0, oldest = 200, ageing = 0.0166667, -- a year a minute
+    lifespan = 80, -- the age at which old age takes them
     father = 0, mother = 0, fortune = 0, noble_fortune = 60,
 })
 register.component("base:body", {
@@ -164,11 +165,25 @@ offices.soldier = function(v, states, id)
             states["mustering_" .. w] = {
                 emit = event(id .. "_marches_on_" .. w), run = pass, done = "ordering_" .. w,
             }
-            states["ordering_" .. w] = {
-                emit = { name = event(v .. "_orders_" .. w), carry = "power.attack" },
-                run = pass,
-                done = "idle",
-            }
+            local order = { name = event(v .. "_orders_" .. w), carry = "power.attack" }
+            states["ordering_" .. w] = { emit = order, run = pass, done = "idle" }
+            -- the order for the other troop may come before this one is passed on
+            for _, other_village in ipairs(villages) do
+                local x = other_village.name
+                if x ~= v and x ~= w then
+                    states["mustering_" .. w].on =
+                        { [event(v .. "_march_on_" .. x)] = "mustering_" .. x .. "_after_" .. w }
+                    states["ordering_" .. w].on =
+                        { [event(v .. "_march_on_" .. x)] = "mustering_" .. x }
+                    states["mustering_" .. x .. "_after_" .. w] = {
+                        emit = event(id .. "_marches_on_" .. x),
+                        run = pass,
+                        done = "ordering_" .. w .. "_before_" .. x,
+                    }
+                    states["ordering_" .. w .. "_before_" .. x] =
+                        { emit = order, run = pass, done = "ordering_" .. x }
+                end
+            end
         end
     end
     return duties, {
@@ -242,23 +257,31 @@ local function life(v, office, id)
     local has = event(v .. "_has_" .. office)
     states.answering = { emit = has, run = pass, done = "idle", on = harms }
     states.answering_at_work = { emit = has, run = pass, done = "working", on = harms }
+    -- whoever is well takes up the post again, even if another one fell
     if office == "soldier" then
         states.idle.emit = { name = event(v .. "_guard_up"), carry = "power.guard" }
+    elseif office == "farmer" then
+        states.idle.emit = event(v .. "_fields_tended")
+    end
+    -- a meal or a drink does not make anyone deaf: duties are heard and the
+    -- child's question is answered
+    local function at_table(answer)
+        return merged(duties, harms, { [who] = answer })
     end
     states.eating = {
         run = behavior.move { value = "needs.hunger", to = "needs.zero", speed = "needs.eating" },
         done = "idle",
-        on = harms,
+        on = at_table("answering"),
     }
     states.drinking = {
         run = behavior.move { value = "needs.thirst", to = "needs.zero", speed = "needs.drinking" },
         done = "idle",
-        on = harms,
+        on = at_table("answering"),
     }
 
     -- a drink does not end the shift
     states.drinking_at_work = {
-        run = states.drinking.run, done = "working", on = harms,
+        run = states.drinking.run, done = "working", on = at_table("answering_at_work"),
     }
 
     -- the blow of a sacking wounds only if it gets past the guard
@@ -299,6 +322,21 @@ local function life(v, office, id)
         done = back,
     }
     states.dead = { emit = event(id .. "_dies_" .. office), destroy = true }
+
+    -- old age comes before anything else, whatever they are doing
+    for name, state in pairs(states) do
+        if name ~= "dead" then
+            local when = { { value = "person.age", at_least = "person.lifespan", to = "passing" } }
+            for _, condition in ipairs(state.when or {}) do
+                when[#when + 1] = condition
+            end
+            local copy = merged(state)
+            copy.when = when
+            states[name] = copy
+        end
+    end
+    -- the post is left as when someone bleeds
+    states.passing = { run = pass, done = "dead", emit = states.bleeding.emit }
     return states, back
 end
 
@@ -481,6 +519,7 @@ local function doing_in(state, e)
         critical = "está à beira da morte (vida {health})",
         healing = "se recupera (vida {health})",
         dead = "morre",
+        passing = "se despede",
         deciding = "pondera o que fazer",
         weighing = "pesa a guerra",
         war = "declara guerra",
@@ -547,6 +586,8 @@ local function line_of(i, family, line, column, row)
                 ["base:person"] = {
                     code = code, village = i, name = someone[1], surname = line.surname,
                     female = female, age = someone[3], fortune = line.fortune or 0,
+                    -- no one is born, so a village keeps its healer past the hour
+                    lifespan = family == "healer" and someone[3] + 75 or 70 + (code * 13) % 20,
                     father = parent and not parent.female and parent.code or 0,
                     mother = parent and parent.female and parent.code or 0,
                 },
@@ -662,7 +703,7 @@ for _, village in ipairs(villages) do
             -- the order to march reaches the army through a soldier
             tell(v, { "soldier" }, v .. "_march_on_" .. w, v .. "_march_on_" .. w)
             rule(v .. "_musters_on_" .. w, v .. "_orders_" .. w, v .. "_march_on_" .. w,
-                v .. "_soldiers")
+                v .. "_soldiers_" .. w)
         end
     end
 

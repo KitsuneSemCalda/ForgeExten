@@ -159,6 +159,7 @@ To give each character values of its own, register one type per character (`demo
 `register.activity(machine, state, text)` is what the log says **on every tick** about each entity in that state, as in `register.activity("demo:walk", "going", "{name} walks ({done%}% of the way).")`. Use it so that the time between events is told too.
 
 - Fields work as in messages, with the values the entity has at the end of the tick. `{field%}` shows a number field times 100, without decimals; it works in messages too.
+- An entity whose event was told this tick gets no activity line for it: the event stands for it. A hidden event (`""`) does not.
 - A state without an activity says nothing, as does `""`. Give every state of a machine a sentence if no entity should go silent.
 - Every entity type using the machine needs exactly one component with each field. Register after the machine; a package speaks only for its own machines, and a mod changes a line with `register.override.activity`.
 - Output is large: lines are entities times ticks, 60 ticks a second.
