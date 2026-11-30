@@ -14,7 +14,20 @@
 
 namespace forgeexten::runtime {
 
-constexpr float fixed_step_seconds = 1.0f / 60.0f;
+constexpr unsigned ticks_per_second = 60;
+constexpr float fixed_step_seconds =
+    1.0f / static_cast<float>(ticks_per_second);
+
+// How long the world had run when a tick started, for people to read.
+struct WorldTime {
+    std::uint64_t minutes;
+    unsigned seconds;
+};
+
+constexpr WorldTime world_time(std::uint64_t tick) {
+    const std::uint64_t seconds = tick / ticks_per_second;
+    return {seconds / 60, static_cast<unsigned>(seconds % 60)};
+}
 
 // The most steps a late world runs back to back before giving up on the rest.
 constexpr int max_late_steps = 15;

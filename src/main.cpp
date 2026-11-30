@@ -94,7 +94,9 @@ void log_tick(runtime::Game &game, std::uint64_t tick) {
             spdlog::log(level, "tick {}: {} ({})", tick,
                         content.events[event.event], view(name));
         } else if (line.size() > 0) {
-            spdlog::info("tick {}: {}", tick, view(line));
+            const runtime::WorldTime time = runtime::world_time(tick);
+            spdlog::info("tick {} ({:02}:{:02}): {}", tick, time.minutes,
+                         time.seconds, view(line));
             spdlog::debug("  {} ({})", content.events[event.event], view(name));
         }
         log_state(game, event.entity, view(name));

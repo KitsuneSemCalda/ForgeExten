@@ -151,6 +151,7 @@ To give each character values of its own, register one type per character (`demo
 - `""` hides the event. Once a game has any message, events without one, spawns and removals show only with `--debug`.
 - Braces only hold field names. At most 160 bytes and 8 fields. Any language.
 - Register after the entities of the same package or before: it is checked at the end of boot. A mod changes a line with `register.override.message`.
+- The log writes the tick and the world time before the text, so do not write them in it.
 - One line per event: a message about one character needs an event of its own (`demo:ana_died`).
 
 ## Appearance

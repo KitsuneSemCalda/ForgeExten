@@ -389,6 +389,17 @@ TEST_CASE("a late world catches up only a bounded number of steps") {
     CHECK(runtime::next_step(start, start + 10s) == start + 10s);
 }
 
+TEST_CASE("a tick is told as the time the world has run") {
+    CHECK(runtime::world_time(0).minutes == 0);
+    CHECK(runtime::world_time(59).seconds == 0);
+    CHECK(runtime::world_time(1621).seconds == 27);
+    CHECK(runtime::world_time(3600).minutes == 1);
+    CHECK(runtime::world_time(3600).seconds == 0);
+    // minutes keep counting, the world has no end
+    CHECK(runtime::world_time(75 * 3600 + 180).minutes == 75);
+    CHECK(runtime::world_time(75 * 3600 + 180).seconds == 3);
+}
+
 TEST_CASE("creating and destroying within capacity does not allocate") {
     // each entity lives one tick and its end creates the next one
     runtime::Game game(script::load_script(R"(
