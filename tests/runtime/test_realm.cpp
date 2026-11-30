@@ -70,12 +70,13 @@ namespace {
 struct Realm {
     runtime::Game game{script::load_packages("tests/fixtures/realm/packages"),
                        64};
-    std::map<std::string, ecs::Entity, std::less<>> people;
+    std::map<std::string, ecs::Entity, std::less<>> people, everything;
 
     Realm() {
         game.load(0);
         const auto person = component("base:person");
         for (const ecs::Entity entity : game.spawned()) {
+            everything.emplace(game.name(entity), entity);
             if (game.world().has(entity, person)) {
                 people.emplace(game.name(entity), entity);
             }
@@ -90,13 +91,13 @@ struct Realm {
         const ecs::ComponentId id = component(type);
         const auto index =
             content::find_named(game.content().components[id].fields, field);
-        return game.world().value(people.at(person), id, index.value());
+        return game.world().value(everything.at(person), id, index.value());
     }
 
     void tell(const char *person, const std::string &name) {
         for (content::EventId i = 0; i < game.content().events.size(); ++i) {
             if (game.content().events[i] == name) {
-                game.send(i, people.at(person));
+                game.send(i, everything.at(person));
                 return;
             }
         }
@@ -109,7 +110,13 @@ struct Realm {
     }
 
     std::string_view state(const char *person) {
-        return game.state(people.at(person)).value();
+        return game.state(everything.at(person)).value();
+    }
+
+    void run(int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            game.tick();
+        }
     }
 
     bool alive(const char *person) {
@@ -128,7 +135,7 @@ TEST_CASE("everyone has a code and a sheet of their own") {
         names.insert(realm.text(id.c_str(), "name") + " " +
                      realm.text(id.c_str(), "surname"));
     }
-    CHECK(realm.people.size() == 25); // fifteen offices and ten descendants
+    CHECK(realm.people.size() == 31); // 15 offices, 10 descendants, 6 reserves
     CHECK(codes.size() == realm.people.size());
     CHECK(names.size() == realm.people.size());
 
@@ -174,34 +181,55 @@ TEST_CASE("a noble buys grain, or goes to war when the purse is short") {
 
 TEST_CASE("a child takes the office that the times and the family call for") {
     const struct {
-        const char *child;
+        const char *child, *parent, *parent_office;
         std::vector<std::string> heard;
         const char *office;
         float rank;
     } cases[] = {
-        {"red_0005", {}, "farmer", 0}, // nothing happened: the family's trade
-        {"red_0005", {"base:red_hungry"}, "farmer", 0},
-        {"red_0005", {"base:red_surplus"}, "merchant", 1},
-        // a sacking is not forgotten
-        {"red_0005", {"base:red_sacked", "base:red_surplus"}, "soldier", 0},
+        // nothing happened: the parent's trade
+        {"red_0005", "red_0004", "farmer", {}, "farmer", 0},
+        {"red_0005", "red_0004", "farmer", {"base:red_surplus"}, "merchant", 1},
+        // a sacking drowns out what comes after it
+        {"red_0005",
+         "red_0004",
+         "farmer",
+         {"base:red_sacked", "base:red_surplus"},
+         "soldier",
+         0},
         // a soldier's child with a fortune is a noble, whatever happened
-        {"green_0015", {"base:green_sacked"}, "noble", 2},
+        {"green_0015",
+         "green_0014",
+         "soldier",
+         {"base:green_sacked"},
+         "noble",
+         2},
     };
     for (const auto &test : cases) {
         CAPTURE(std::string(test.child));
         CAPTURE(std::string(test.office));
-        Realm realm;
+        Realm realm; // a second farmer or soldier is alive to answer
         CHECK(realm.state(test.child) == "heir");
+        REQUIRE(realm.game.world().destroy(realm.people.at(test.parent)));
         for (const std::string &event : test.heard) {
             realm.tell(test.child, event);
         }
-        realm.tell(test.child, "base:" + std::string(test.child) + "_succeeds");
-        for (int tick = 0; tick < 8; ++tick) {
-            realm.game.tick();
-        }
+        realm.tell(test.child, "base:" + std::string(test.child) +
+                                   "_succeeds_" + test.parent_office);
+        realm.run(90);
         CHECK(realm.state(test.child).starts_with(test.office));
         CHECK(realm.value(test.child, "base:social", "rank") == test.rank);
     }
+}
+
+TEST_CASE("a child takes the parent's office when no one else holds it") {
+    Realm realm;
+    // the second farmer of the red village
+    REQUIRE(realm.game.world().destroy(realm.people.at("red_0026")));
+    REQUIRE(realm.game.world().destroy(realm.people.at("red_0004"))); // parent
+    realm.tell("red_0005", "base:red_surplus");
+    realm.tell("red_0005", "base:red_0005_succeeds_farmer");
+    realm.run(90);
+    CHECK(realm.state("red_0005").starts_with("farmer"));
 }
 
 TEST_CASE("a sacking is forgotten after a while") {
@@ -209,26 +237,88 @@ TEST_CASE("a sacking is forgotten after a while") {
     realm.tell("red_0005", "base:red_sacked");
     realm.game.tick();
     CHECK(realm.state("red_0005") == "heir_war_fading");
-    realm.value("red_0005", "base:memory", "age") = 1.0f;
+    realm.value("red_0005", "base:memory", "since") = 1.0f;
     realm.game.tick();
     CHECK(realm.state("red_0005") == "heir");
+}
+
+TEST_CASE("walls hold or fall by the blow against their guard") {
+    for (const auto &[blow, expected] :
+         {std::pair{14.0f, "repelling_green"},
+          std::pair{15.0f, "falling_to_green"}}) {
+        Realm realm;
+        realm.value("red_gate", "base:walls", "foe") = blow;
+        realm.value("red_gate", "base:walls", "guard") = 15.0f;
+        realm.tell("red_gate", "base:green_attacks_red"); // carries nothing
+        realm.run(1);
+        CHECK(realm.state("red_gate") == expected);
+    }
+}
+
+TEST_CASE("the attack of the soldier reaches the walls of the other side") {
+    Realm realm;
+    const char *soldier = "red_0007";
+    const float attack = realm.value(soldier, "base:power", "attack");
+    CHECK(attack == realm.value(soldier, "base:attributes", "strength") +
+                        realm.value(soldier, "base:attributes", "dexterity"));
+    realm.tell(soldier, "base:red_march_on_green");
+    realm.run(20);
+    CHECK(realm.value("red_soldiers", "base:host", "attack") >= attack);
+    for (int tick = 0;
+         tick < 600 && realm.value("green_gate", "base:walls", "foe") == 0.0f;
+         ++tick) {
+        realm.game.tick();
+    }
+    CHECK(realm.value("green_gate", "base:walls", "foe") >= attack);
+}
+
+TEST_CASE("a blow wounds only whoever's guard it gets past") {
+    Realm realm;
+    const char *farmer = "red_0004";
+    const float guard = realm.value(farmer, "base:power", "guard");
+    for (const auto &[blow, expected] :
+         {std::pair{guard - 1, "farmer_resisted"},
+          std::pair{guard, "farmer_wounded"}}) {
+        Realm fresh;
+        fresh.value(farmer, "base:foe", "blow") = blow;
+        fresh.tell(farmer, "base:red_sacked"); // carries nothing
+        fresh.game.tick();
+        CHECK(fresh.state(farmer) == expected);
+    }
+}
+
+TEST_CASE("a charming noble talks the other side round, once") {
+    for (const auto &[charm, expected] :
+         {std::pair{8.0f, "red_charms"}, std::pair{7.0f, "red_raids"}}) {
+        Realm realm;
+        const char *envoys = "red_green_envoys";
+        realm.value(envoys, "base:pact", "charm") = charm;
+        realm.tell(envoys, "base:red_declares_war"); // carries nothing
+        realm.game.tick();
+        CHECK(realm.state(envoys).starts_with(expected));
+        if (charm >= 8.0f) {
+            realm.run(2);
+            realm.tell(envoys, "base:red_declares_war");
+            CHECK(realm.state(envoys).starts_with("red_raids"));
+        }
+    }
 }
 
 TEST_CASE("an office passes to a child, and without one it stays empty") {
     Realm realm;
     REQUIRE(realm.game.world().destroy(realm.people.at("red_0009"))); // healer
     CHECK(realm.state("red_0005") == "heir");
-    realm.tell("red_0004", "base:red_sacked"); // farmer, with a child
-    realm.tell("red_0007", "base:red_sacked"); // soldier, without one
+    for (const char *person : {"red_0004", "red_0007"}) { // with and without
+        realm.value(person, "base:foe", "blow") = 100;
+        realm.tell(person, "base:red_sacked");
+    }
     // stops soon after both are gone: with no healer, the child could follow
     for (int tick = 0;
          tick < 3600 && (realm.alive("red_0004") || realm.alive("red_0007"));
          ++tick) {
         realm.game.tick();
     }
-    for (int tick = 0; tick < 8; ++tick) {
-        realm.game.tick();
-    }
+    realm.run(90);
     CHECK_FALSE(realm.alive("red_0004"));
     CHECK_FALSE(realm.alive("red_0007"));
     REQUIRE(realm.alive("red_0005"));

@@ -12,11 +12,11 @@
 -- else a village sacked in the last half minute, a soldier; else the last thing
 -- heard, a farmer for hunger and a merchant for surplus; and if nothing
 -- happened, the family's trade.
--- The parent's office stays empty when the child takes another. Without a child
--- it stays empty for good.
+-- That choice is only open while someone else answers for the parent's office;
+-- otherwise the child takes it. Without a child it stays empty for good.
 
 local villages, event, rule, timed = realm.villages, realm.event, realm.rule, realm.timed
-local wait, pass = realm.wait, realm.pass
+local wait, pass, title = realm.wait, realm.pass, realm.title
 
 -- The sheet. father and mother are codes; 0 is someone the story never met.
 register.component("base:person", {
@@ -43,9 +43,9 @@ register.component("base:social", { rank = 0 })
 local order = { "noble", "farmer", "soldier", "merchant", "healer" }
 local trades = {
     -- a noble only stops collecting rents well past what grain costs
-    noble = { rank = 2, money = 80, wage = 6, upkeep = 3, enough = 90 },
+    noble = { rank = 2, money = 80, wage = 4, upkeep = 3, enough = 90 },
     farmer = { rank = 0, money = 30, wage = 18, upkeep = 2, enough = 50 },
-    soldier = { rank = 0, money = 35, wage = 40, upkeep = 2, enough = 50 },
+    soldier = { rank = 0, money = 35, wage = 30, upkeep = 2, enough = 50 },
     merchant = { rank = 1, money = 50, wage = 25, upkeep = 3, enough = 50 },
     healer = { rank = 1, money = 60, wage = 40, upkeep = 1, enough = 50 },
 }
@@ -62,8 +62,16 @@ end
 
 -- how long ago the child's village was sacked, from 0 to forgotten
 register.component("base:memory", {
-    age = 0, zero = 0, forgotten = 1, fading = 0.0333333, instant = 1000000,
+    since = 0, zero = 0, forgotten = 1, fading = 0.0333333, instant = 1000000,
 })
+register.component("base:attributes", {
+    strength = 5, agility = 5, dexterity = 5, defense = 5, charm = 5,
+})
+-- derived at boot: attack = strength + dexterity, guard = defense + agility + 3.
+-- militia is the guard left on the walls when the soldier cannot hold them.
+register.component("base:power", { attack = 10, guard = 10, militia = 14 })
+-- the blow of whoever sacked the village
+register.component("base:foe", { blow = 0 })
 
 register.system("base:grow_older", {
     with = { person = "base:person" },
@@ -88,6 +96,7 @@ local with = {
     person = "base:person", social = "base:social", memory = "base:memory",
     noble = "base:pay_noble", farmer = "base:pay_farmer", soldier = "base:pay_soldier",
     merchant = "base:pay_merchant", healer = "base:pay_healer",
+    attributes = "base:attributes", power = "base:power", foe = "base:foe",
 }
 
 -- the first that holds wins, so this is the order of what matters most
@@ -125,7 +134,11 @@ offices.noble = function(v, states)
         done = "weighing",
     }
     states.weighing = { run = wait, done = "war" }
-    states.war = { emit = event(v .. "_declares_war"), run = pass, done = "idle" }
+    states.war = {
+        emit = { name = event(v .. "_declares_war"), carry = "attributes.charm" },
+        run = pass,
+        done = "idle",
+    }
     states.buying = {
         emit = event(v .. "_buys_grain"),
         run = behavior.move { value = "purse.money", to = "purse.zero", speed = "purse.spending" },
@@ -137,24 +150,29 @@ end
 offices.farmer = function(v, states)
     states.back = { emit = event(v .. "_fields_tended"), run = pass, done = "idle" }
     return {}, {
-        [event(v .. "_sacked")] = "wounded",
+        [event(v .. "_sacked")] = { to = "struck", store = "foe.blow" },
         [event(v .. "_frostbite")] = "wounded",
     }, "back"
 end
 
-offices.soldier = function(v, states)
+offices.soldier = function(v, states, id)
     local duties = {}
     for _, other in ipairs(villages) do
         local w = other.name
         if w ~= v then
             duties[event(v .. "_march_on_" .. w)] = "mustering_" .. w
             states["mustering_" .. w] = {
-                emit = event(v .. "_orders_" .. w), run = pass, done = "idle",
+                emit = event(id .. "_marches_on_" .. w), run = pass, done = "ordering_" .. w,
+            }
+            states["ordering_" .. w] = {
+                emit = { name = event(v .. "_orders_" .. w), carry = "power.attack" },
+                run = pass,
+                done = "idle",
             }
         end
     end
     return duties, {
-        [event(v .. "_sacked")] = "wounded",
+        [event(v .. "_sacked")] = { to = "struck", store = "foe.blow" },
         [event(v .. "_frostbite")] = "wounded",
     }, "idle"
 end
@@ -186,7 +204,11 @@ local function adopt(states, office, source)
         if state.on then
             copy.on = {}
             for heard, target in pairs(state.on) do
-                copy.on[heard] = renamed(target)
+                if type(target) == "table" then
+                    copy.on[heard] = merged(target, { to = renamed(target.to) })
+                else
+                    copy.on[heard] = renamed(target)
+                end
             end
         end
         if state.when then
@@ -199,13 +221,15 @@ local function adopt(states, office, source)
     end
 end
 
--- The life of someone of `office` in village `v`, and the state that follows a
--- cure. Dying emits `dies`.
-local function life(v, office, dies)
+-- The life of `id`, someone of `office` in village `v`, and the state that
+-- follows a cure.
+local function life(v, office, id)
     local states = {}
-    local duties, harms, back = offices[office](v, states)
+    local duties, harms, back = offices[office](v, states, id)
+    -- asked by a child whether the office would be left empty
+    local who = event(v .. "_who_is_" .. office)
 
-    states.idle = { when = urges(), on = merged(duties, harms) }
+    states.idle = { when = urges(), on = merged(duties, harms, { [who] = "answering" }) }
     states.working = {
         when = {
             { value = "needs.thirst", at_least = "needs.thirsty", to = "drinking_at_work" },
@@ -213,8 +237,14 @@ local function life(v, office, dies)
         },
         run = behavior.move { value = "purse.money", to = "purse.max", speed = "purse.wage" },
         done = "idle",
-        on = merged(duties, harms),
+        on = merged(duties, harms, { [who] = "answering_at_work" }),
     }
+    local has = event(v .. "_has_" .. office)
+    states.answering = { emit = has, run = pass, done = "idle", on = harms }
+    states.answering_at_work = { emit = has, run = pass, done = "working", on = harms }
+    if office == "soldier" then
+        states.idle.emit = { name = event(v .. "_guard_up"), carry = "power.guard" }
+    end
     states.eating = {
         run = behavior.move { value = "needs.hunger", to = "needs.zero", speed = "needs.eating" },
         done = "idle",
@@ -231,12 +261,26 @@ local function life(v, office, dies)
         run = states.drinking.run, done = "working", on = harms,
     }
 
+    -- the blow of a sacking wounds only if it gets past the guard
+    states.struck = {
+        when = { { value = "foe.blow", at_least = "power.guard", to = "wounded" } },
+        run = pass,
+        done = "resisted",
+    }
+    states.resisted = { emit = event(id .. "_resisted"), run = pass, done = "idle" }
+
     local cure = { [event(v .. "_cure")] = "healing" }
-    states.wounded = {
-        emit = office == "farmer" and event(v .. "_fields_idle") or nil,
+    states.wounded = { emit = event(id .. "_wounded"), run = pass, done = "bleeding" }
+    states.bleeding = {
         run = behavior.move { value = "body.health", to = "body.wounded", speed = "body.bleed" },
         done = "sick",
     }
+    -- what the village loses while they are down
+    if office == "farmer" then
+        states.bleeding.emit = event(v .. "_fields_idle")
+    elseif office == "soldier" then
+        states.bleeding.emit = { name = event(v .. "_guard_down"), carry = "power.militia" }
+    end
     states.sick = {
         emit = event(v .. "_someone_sick"),
         when = { { value = "body.health", at_most = "body.critical", to = "critical" } },
@@ -254,24 +298,31 @@ local function life(v, office, dies)
         run = behavior.move { value = "body.health", to = "body.full", speed = "body.heal" },
         done = back,
     }
-    states.dead = { emit = dies, destroy = true }
+    states.dead = { emit = event(id .. "_dies_" .. office), destroy = true }
     return states, back
 end
 
 -- What a child remembers of the village while waiting, and the office it leads
 -- to. A sacking drowns out everything else until it fades.
 local memories = {
-    { name = "heir", heard = nil },
+    { name = "heir" },
     { name = "heir_hunger", heard = "hungry", office = "farmer" },
     { name = "heir_plenty", heard = "surplus", office = "merchant" },
     { name = "heir_war", heard = "sacked", office = "soldier" },
 }
 
--- The states of someone who waits for a parent and then chooses an office.
-local function inheritance(states, v, id, family, possible, starts)
+-- The states of someone who waits for a parent, who may hold any of `offices`,
+-- and then takes an office.
+local function inheritance(states, v, id, offices_left, possible, starts)
+    local function succeeds(memory)
+        local on = {}
+        for _, office in ipairs(offices_left) do
+            on[event(id .. "_succeeds_" .. office)] = "asking_" .. memory .. "_" .. office
+        end
+        return on
+    end
     for _, memory in ipairs(memories) do
-        local choosing = "choosing_" .. memory.name
-        local on = { [event(id .. "_succeeds")] = choosing }
+        local on = succeeds(memory.name)
         if memory.name ~= "heir_war" then
             for _, other in ipairs(memories) do
                 if other.heard and other.name ~= memory.name then
@@ -284,7 +335,7 @@ local function inheritance(states, v, id, family, possible, starts)
             states.heir_war = {
                 on = on,
                 run = behavior.move {
-                    value = "memory.age", to = "memory.zero", speed = "memory.instant",
+                    value = "memory.since", to = "memory.zero", speed = "memory.instant",
                 },
                 done = "heir_war_fading",
             }
@@ -292,18 +343,25 @@ local function inheritance(states, v, id, family, possible, starts)
                 -- another sacking starts it over
                 on = merged(on, { [event(v .. "_sacked")] = "heir_war" }),
                 run = behavior.move {
-                    value = "memory.age", to = "memory.forgotten", speed = "memory.fading",
+                    value = "memory.since", to = "memory.forgotten", speed = "memory.fading",
                 },
                 done = "heir",
             }
         end
-        states[choosing] = {
-            when = {
-                { value = "person.fortune", at_least = "person.noble_fortune", to = "take_noble" },
-            },
-            run = pass,
-            done = "take_" .. (memory.office or family),
-        }
+        for _, left in ipairs(offices_left) do
+            local choosing = "choosing_" .. memory.name .. "_" .. left
+            -- if no one else answers for the parent's office, the child takes it
+            timed(states, "asking_" .. memory.name .. "_" .. left, "take_" .. left,
+                event(id .. "_wants_" .. left), { [event(v .. "_has_" .. left)] = choosing })
+            states[choosing] = {
+                when = {
+                    { value = "person.fortune", at_least = "person.noble_fortune",
+                        to = "take_noble" },
+                },
+                run = pass,
+                done = "take_" .. (memory.office or left),
+            }
+        end
     end
     -- the terms of the trade are taken on one at a time
     for _, office in ipairs(possible) do
@@ -355,84 +413,168 @@ local families = {
     },
 }
 
+-- a second farmer and soldier in each village, without children: while they
+-- live, the children of others are free to choose
+local reserves = {
+    red = { farmer = { surname = "Fontes", { "Dinis", false, 27 } },
+        soldier = { surname = "Rocha", { "Aldara", true, 24 } } },
+    green = { farmer = { surname = "Campos", { "Nuno", false, 34 } },
+        soldier = { surname = "Pires", { "Mécia", true, 30 } } },
+    blue = { farmer = { surname = "Serrano", { "Urraca", true, 45 } },
+        soldier = { surname = "Matos", { "Egas", false, 28 } } },
+}
+
+-- what each trade tends to be good at; each person differs a little
+local gifts = {
+    noble = { strength = 4, agility = 4, dexterity = 5, defense = 4, charm = 6 },
+    farmer = { strength = 6, agility = 4, dexterity = 4, defense = 5, charm = 4 },
+    soldier = { strength = 6, agility = 5, dexterity = 5, defense = 6, charm = 3 },
+    merchant = { strength = 3, agility = 5, dexterity = 5, defense = 3, charm = 6 },
+    healer = { strength = 3, agility = 4, dexterity = 6, defense = 3, charm = 5 },
+}
+
+local function attributes_of(family, code)
+    local result = {}
+    for i, name in ipairs({ "strength", "agility", "dexterity", "defense", "charm" }) do
+        result[name] = gifts[family][name] + (code * (2 * i + 1) // 3) % 4
+    end
+    return result
+end
+
+local words = {
+    noble = { "nobre", "nobre" },
+    farmer = { "agricultor", "agricultora" },
+    soldier = { "soldado", "soldada" },
+    merchant = { "comerciante", "comerciante" },
+    healer = { "curandeiro", "curandeira" },
+}
+
 local code = 0
-local people = {} -- people[village]: { type, offices they may hold }
+local people = {} -- people[village]: { type, offices they may hold, heir }
+for _, village in ipairs(villages) do
+    people[village.name] = {}
+end
 
-for i, village in ipairs(villages) do
-    local v = village.name
-    people[v] = {}
-    for j, family in ipairs(order) do
-        local line = families[v][family]
-        local parent
-        for generation, someone in ipairs(line) do
-            code = code + 1
-            local name, female = string.format("%s_%04d", v, code), someone[2]
-            local trade = trades[family]
+local function say(name, text)
+    register.message(event(name), text)
+end
 
-            -- the first of a line holds the family's office; the others choose
-            local possible = { family }
-            if generation > 1 then
-                for _, office in ipairs({ "noble", "farmer", "soldier", "merchant" }) do
-                    if office ~= family then
-                        possible[#possible + 1] = office
+local function line_of(i, family, line, column, row)
+    local v = villages[i].name
+    local parent
+    for generation, someone in ipairs(line) do
+        code = code + 1
+        local name, female = string.format("%s_%04d", v, code), someone[2]
+        local trade = trades[family]
+        local attributes = attributes_of(family, code)
+
+        -- the first of a line holds the family's office; the others may take more
+        local possible = { family }
+        if generation > 1 then
+            for _, office in ipairs({ "noble", "farmer", "soldier", "merchant" }) do
+                if office ~= family then
+                    possible[#possible + 1] = office
+                end
+            end
+        end
+        local states, starts = {}, {}
+        for _, office in ipairs(possible) do
+            local own, back = life(v, office, name)
+            adopt(states, office, own)
+            starts[office] = office .. "_" .. back
+        end
+        if parent then
+            inheritance(states, v, name, parent.offices, possible, starts)
+        end
+        register.machine(event(name .. "_life"), {
+            with = with,
+            initial = parent and "heir" or family .. "_idle",
+            states = states,
+        })
+
+        register.entity(event(name), {
+            components = {
+                ["base:person"] = {
+                    code = code, village = i, name = someone[1], surname = line.surname,
+                    female = female, age = someone[3], fortune = line.fortune or 0,
+                    father = parent and not parent.female and parent.code or 0,
+                    mother = parent and parent.female and parent.code or 0,
+                },
+                ["base:attributes"] = attributes,
+                ["base:power"] = {
+                    attack = attributes.strength + attributes.dexterity,
+                    guard = attributes.defense + attributes.agility + 3,
+                },
+                ["base:foe"] = {},
+                ["base:social"] = { rank = trade.rank },
+                ["base:purse"] = {
+                    money = trade.money, wage = trade.wage, upkeep = trade.upkeep,
+                    enough = trade.enough,
+                },
+                ["base:pay_noble"] = {},
+                ["base:pay_farmer"] = {},
+                ["base:pay_soldier"] = {},
+                ["base:pay_merchant"] = {},
+                ["base:pay_healer"] = {},
+                ["base:memory"] = {},
+                -- spread out, so that they do not all drink at once
+                ["base:needs"] = { hunger = (code * 17) % 50, thirst = (code * 29) % 50 },
+                ["base:body"] = {},
+                ["base:clock"] = {},
+                ["engine:position"] = {
+                    x = villages[i].x - 2.4 + (column - 1) * 1.2,
+                    z = villages[i].z + row + generation * 1.2,
+                },
+            },
+            machine = event(name .. "_life"),
+        })
+
+        -- the story of this person
+        local here, e = villages[i].title, female and "a" or "o"
+        local who = "{name} {surname}"
+        say(name .. "_wounded", who .. " cai ferid" .. e .. " na " .. here .. ".")
+        say(name .. "_resisted", who .. " (guarda {guard}) apara o golpe dos saqueadores.")
+        for _, office in ipairs(possible) do
+            local word = words[office][female and 2 or 1]
+            say(name .. "_dies_" .. office,
+                who .. ", " .. word .. " da " .. here .. ", morre aos {age} anos.")
+            if parent then
+                say(name .. "_becomes_" .. office,
+                    who .. " ({age} anos) assume como " .. word .. " da " .. here .. ".")
+            end
+            if office == "soldier" then
+                for _, other in ipairs(villages) do
+                    if other.name ~= v then
+                        say(name .. "_marches_on_" .. other.name,
+                            who .. " (ataque {attack}) lidera a marcha contra a " .. other.title .. ".")
                     end
                 end
             end
-            local states, starts = {}, {}
-            for _, office in ipairs(possible) do
-                local own, back = life(v, office, event(name .. "_dies"))
-                adopt(states, office, own)
-                starts[office] = office .. "_" .. back
-            end
-            if generation > 1 then
-                inheritance(states, v, name, family, possible, starts)
-            end
-            register.machine(event(name .. "_life"), {
-                with = with,
-                initial = generation > 1 and "heir" or family .. "_idle",
-                states = states,
-            })
-
-            register.entity(event(name), {
-                components = {
-                    ["base:person"] = {
-                        code = code, village = i, name = someone[1], surname = line.surname,
-                        female = female, age = someone[3], fortune = line.fortune,
-                        father = parent and not parent.female and parent.code or 0,
-                        mother = parent and parent.female and parent.code or 0,
-                    },
-                    ["base:social"] = { rank = trade.rank },
-                    ["base:purse"] = {
-                        money = trade.money, wage = trade.wage, upkeep = trade.upkeep,
-                        enough = trade.enough,
-                    },
-                    ["base:pay_noble"] = {},
-                    ["base:pay_farmer"] = {},
-                    ["base:pay_soldier"] = {},
-                    ["base:pay_merchant"] = {},
-                    ["base:pay_healer"] = {},
-                    ["base:memory"] = {},
-                    -- spread out, so that they do not all drink at once
-                    ["base:needs"] = { hunger = (code * 17) % 50, thirst = (code * 29) % 50 },
-                    ["base:body"] = {},
-                    ["base:clock"] = {},
-                    ["engine:position"] = {
-                        x = village.x - 2.4 + (j - 1) * 1.2,
-                        z = village.z + 2.4 + generation * 1.2,
-                    },
-                },
-                machine = event(name .. "_life"),
-            })
-
-            people[v][#people[v] + 1] = { type = name, offices = possible }
-            realm.people[#realm.people + 1] = name
-            if parent then
-                rule(parent.name .. "_leaves_" .. name, parent.name .. "_dies",
-                    name .. "_succeeds", name)
-            end
-            parent = { name = name, code = code, female = female }
         end
+
+        people[v][#people[v] + 1] = {
+            type = name, offices = possible, heir = parent ~= nil,
+        }
+        realm.people[#realm.people + 1] = name
+        if parent then
+            for _, office in ipairs(parent.offices) do
+                rule(parent.name .. "_" .. office .. "_leaves_" .. name,
+                    parent.name .. "_dies_" .. office, name .. "_succeeds_" .. office, name)
+            end
+        end
+        parent = { name = name, code = code, female = female, offices = possible }
     end
+end
+
+for i, village in ipairs(villages) do
+    for j, family in ipairs(order) do
+        line_of(i, family, families[village.name][family], j, 2.4)
+    end
+end
+for i, village in ipairs(villages) do
+    local mine = reserves[village.name]
+    line_of(i, "farmer", mine.farmer, 6, 2.4)
+    line_of(i, "soldier", mine.soldier, 7, 2.4)
 end
 
 -- Sends `send` to everyone who holds, or may come to hold, one of `offices`.
@@ -471,7 +613,37 @@ for _, village in ipairs(villages) do
         end
     end
 
+    -- a child asks whether anyone else would be left in the parent's office,
+    -- and whoever holds it answers
+    for _, child in ipairs(people[v]) do
+        if child.heir then
+            for _, office in ipairs(child.offices) do
+                for _, holder in ipairs(people[v]) do
+                    for _, held in ipairs(holder.offices) do
+                        if held == office and holder.type ~= child.type then
+                            rule(child.type .. "_asks_" .. holder.type .. "_" .. office,
+                                child.type .. "_wants_" .. office,
+                                v .. "_who_is_" .. office, holder.type)
+                        end
+                    end
+                end
+                rule(v .. "_" .. office .. "_answers_" .. child.type,
+                    v .. "_has_" .. office, v .. "_has_" .. office, child.type)
+            end
+        end
+    end
+
+    -- what the people say
+    local here = village.title
+    say(v .. "_declares_war", "{name} {surname} declara guerra em nome da " .. here .. ".")
+    say(v .. "_buys_grain", "{name} {surname} abre a bolsa e compra grãos para a " .. here .. ".")
+    say(v .. "_caravan_departs", "{name} {surname} despacha uma caravana da " .. here .. ".")
+    say(v .. "_cure", "{name} {surname} trata os doentes da " .. here .. ".")
+
     -- what the people do to their village
+    for _, name in ipairs({ "_guard_up", "_guard_down" }) do
+        rule(v .. name .. "_at_the_gate", v .. name, v .. name, v .. "_gate")
+    end
     rule(v .. "_fields_stop", v .. "_fields_idle", v .. "_fields_idle", granary)
     rule(v .. "_fields_resume", v .. "_fields_tended", v .. "_fields_tended", granary)
     rule(v .. "_grain_bought", v .. "_buys_grain", v .. "_gets_loot", granary)
