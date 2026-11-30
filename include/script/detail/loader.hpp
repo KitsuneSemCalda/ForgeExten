@@ -42,12 +42,16 @@ class Loader {
 
     void scene(const sol::object &name_value, const sol::object &definition);
 
-    // Checks that need every registration to be in.
-    void finish() const;
+    void message(const sol::object &event, const sol::object &text);
+    // Changes the message of an event of a dependency.
+    void override_message(const sol::object &event, const sol::object &text);
+
+    // Checks and links that need every registration to be in.
+    void finish();
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_, texts_;
+        events_, models_, texts_, messages_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -79,6 +83,13 @@ class Loader {
     std::uint32_t model_id(const sol::object &value, const std::string &what);
 
     content::EventId event_id(const std::string &name);
+
+    // Splits the text of a message into literals and {field}s.
+    content::Message read_message(content::EventId event,
+                                  const sol::object &text,
+                                  const std::string &what) const;
+    // Finds, for each entity type that emits it, where each field is.
+    void link_message(content::Message &message) const;
 
     // The value of a field as the engine stores it. A text is kept once.
     float field_value(const sol::object &value, content::FieldType type,

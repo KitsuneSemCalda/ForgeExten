@@ -84,19 +84,29 @@ void log_tick(runtime::Game &game, std::uint64_t tick) {
                      view(name));
         log_state(game, *sent.target, view(name));
     }
+    // a game with messages tells its story with them; the rest is for --debug
+    const auto level =
+        content.messages.empty() ? spdlog::level::info : spdlog::level::debug;
     for (const runtime::EmittedEvent &event : game.emitted()) {
         const auto name = label(game, event.entity);
-        spdlog::info("tick {}: {} ({})", tick, content.events[event.event],
-                     view(name));
+        fmt::memory_buffer line;
+        if (!game.describe(event, line)) {
+            spdlog::log(level, "tick {}: {} ({})", tick,
+                        content.events[event.event], view(name));
+        } else if (line.size() > 0) {
+            spdlog::info("tick {}: {}", tick, view(line));
+            spdlog::debug("  {} ({})", content.events[event.event], view(name));
+        }
         log_state(game, event.entity, view(name));
     }
     for (const ecs::Entity entity : game.spawned()) {
         const auto name = label(game, entity);
-        spdlog::info("tick {}: spawned {}", tick, view(name));
+        spdlog::log(level, "tick {}: spawned {}", tick, view(name));
         log_state(game, entity, view(name));
     }
     for (const ecs::Entity entity : game.destroyed()) {
-        spdlog::info("tick {}: destroyed {}", tick, view(label(game, entity)));
+        spdlog::log(level, "tick {}: destroyed {}", tick,
+                    view(label(game, entity)));
     }
 }
 

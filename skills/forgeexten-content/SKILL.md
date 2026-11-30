@@ -127,9 +127,10 @@ To give each character values of its own, register one type per character (`demo
   - `with` (optional) maps an alias to a component; behaviors refer to fields as `"alias.field"`. An entity using the machine must have these components.
   - `states` maps a state name (`a-z`, `0-9`, `_`) to `{ on, when, run, done, emit, destroy }`, all optional.
   - `destroy = true`: the entity emits `emit`, if any, and ceases to exist at the end of the tick. Such a state has no `on`, `when`, `run` or `done`, and cannot be `initial`.
-  - `on` maps an event name to the next state. A state ignores events it does not list.
+  - `on` maps an event name to the next state. A state ignores events it does not list. `{ to = state, store = "alias.field" }` instead of the state also writes the number the event carries into the field.
   - `when` is a list of `{ value, at_least | at_most, to }`, so that field values choose the next state. `value` and the bound are `"alias.field"` number fields (a constant needs a field of its own), and both comparisons include the bound. They are checked every tick, before `run`, in the order written; the first that holds is taken. One comparison per entry: chain two states for "and".
   - `run` is a behavior executed every tick while in the state. `done` (needs `run`) is the state entered when the behavior finishes.
+  - `emit = { name = event, carry = "alias.field" }` sends the field's value with the event; `send` rules pass it on. Of several values in one tick, the largest is kept. Events from scenes carry none. This is how one entity's value (an attack) meets another's (a guard): store it, then compare with `when`.
   - `emit` is an event emitted **every time** a transition enters the state. The initial state does not emit at spawn. If returning to a place must not announce it again, use a separate state without `emit`.
 - `register.entity(name, { components = { [component] = { field = value } }, machine = name })`. `machine` is optional, one per entity.
 - `register.rule(name, { on, ... })`: answers `on`, emitted by an entity or sent by a scene, on the next tick, with exactly one of:
@@ -141,6 +142,16 @@ To give each character values of its own, register one type per character (`demo
 - `register.system(name, { with, without, run })`: runs `run` every tick (60 per second) on every entity with all of `with` and none of `without`. Systems do not receive events.
 - `register.scene(name, { entities, events })`: `entities` is a list of `{ name, type }`, `events` an optional list of `{ tick, name, target }`, with `tick` counted from when the scene enters the world. Without `target`, the event reaches every entity whose current state accepts it. **The first registered scene starts the world**; others enter through rules.
 - Entities in a scene take the values of their type; there are no per-instance values.
+
+## Messages
+
+`register.message(event, text)` is the line the log shows when an entity emits the event, with `{field}` replaced by that field of the emitter, as in `register.message("demo:died", "{name} {surname} dies at {age}.")`.
+
+- Every entity type that emits the event needs exactly one component with each field, or the boot fails.
+- `""` hides the event. Once a game has any message, events without one, spawns and removals show only with `--debug`.
+- Braces only hold field names. At most 160 bytes and 8 fields. Any language.
+- Register after the entities of the same package or before: it is checked at the end of boot. A mod changes a line with `register.override.message`.
+- One line per event: a message about one character needs an event of its own (`demo:ana_died`).
 
 ## Appearance
 

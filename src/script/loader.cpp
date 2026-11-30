@@ -154,7 +154,7 @@ void Loader::machine(const sol::object &name_value,
         if (!is_identifier(state)) {
             fail(name + ".states: '" + state + "' must use a-z, 0-9 and _");
         }
-        result.states.push_back({state, {}, {}, {}, {}, false, {}});
+        result.states.push_back({state, {}, {}, {}, {}, false, {}, {}});
     }
     const auto state_id = [&](const sol::object &value,
                               const std::string &what) {
@@ -183,11 +183,26 @@ void Loader::machine(const sol::object &name_value,
             }
         }
         if (const auto on = take(body, "on"); !is_nil(on)) {
-            for (const auto &[event, target] : read_table(on, what + ".on")) {
-                const std::string where = what + ".on";
-                check_name(event, where);
+            for (const auto &[event, value] : read_table(on, what + ".on")) {
+                check_name(event, what + ".on");
+                const std::string where = what + ".on." + event;
+                if (type_of(value) != sol::type::table) {
+                    state.transitions.push_back(
+                        {event_id(event), state_id(value, where)});
+                    continue;
+                }
+                // { to = state, store = "alias.field" }
+                const Table entry = read_table(value, where);
+                reject_unknown_keys(entry, where, {"to", "store"});
+                BehaviorCall fields{"on", {}};
+                fields.arguments.emplace(
+                    "store",
+                    read_string(take(entry, "store"), where + ".store"));
                 state.transitions.push_back(
-                    {event_id(event), state_id(target, where + "." + event)});
+                    {event_id(event),
+                     state_id(take(entry, "to"), where + ".to"),
+                     field_ref(fields, "store", content::FieldType::number,
+                               aliases, where)});
             }
         }
         if (const auto when = take(body, "when"); !is_nil(when)) {
@@ -230,7 +245,23 @@ void Loader::machine(const sol::object &name_value,
             state.done = state_id(done, what + ".done");
         }
         if (const auto emit = take(body, "emit"); !is_nil(emit)) {
-            state.emit = event_id(read_name(emit, what + ".emit"));
+            const std::string where = what + ".emit";
+            if (type_of(emit) != sol::type::table) {
+                state.emit = event_id(read_name(emit, where));
+            } else {
+                // { name = event, carry = "alias.field" }
+                const Table entry = read_table(emit, where);
+                reject_unknown_keys(entry, where, {"name", "carry"});
+                state.emit =
+                    event_id(read_name(take(entry, "name"), where + ".name"));
+                BehaviorCall fields{"emit", {}};
+                fields.arguments.emplace(
+                    "carry",
+                    read_string(take(entry, "carry"), where + ".carry"));
+                state.carry =
+                    field_ref(fields, "carry", content::FieldType::number,
+                              aliases, where);
+            }
         }
     }
     if (result.states[result.initial].destroy) {
@@ -338,7 +369,106 @@ void Loader::scene(const sol::object &name_value,
     append(scenes_, content.scenes, std::move(result));
 }
 
-void Loader::finish() const {
+void Loader::message(const sol::object &event, const sol::object &text) {
+    const std::string name = new_name(messages_, event, "message event");
+    content::Message result =
+        read_message(event_id(name), text, "message " + name);
+    VERIFY(messages_.insert(
+        name, static_cast<std::uint32_t>(content.messages.size())));
+    content.messages.push_back(std::move(result));
+}
+
+void Loader::override_message(const sol::object &event,
+                              const sol::object &text) {
+    const std::string name = read_name(event, "override message");
+    const auto index = position_of(messages_, name);
+    if (!index) {
+        fail("override: no message for '" + name + "'");
+    }
+    const std::string_view owner = namespace_of(name);
+    if (package == nullptr ||
+        std::ranges::find(package->depends, owner) == package->depends.end()) {
+        fail("override of '" + name + "' needs a package that depends on '" +
+             std::string(owner) + "'");
+    }
+    content.messages[*index] =
+        read_message(content.messages[*index].event, text, "message " + name);
+}
+
+content::Message Loader::read_message(content::EventId event,
+                                      const sol::object &text,
+                                      const std::string &what) const {
+    const std::string line = read_string(text, what);
+    if (line.size() > content::max_message_bytes) {
+        fail(what + " is longer than " +
+             std::to_string(content::max_message_bytes) + " bytes");
+    }
+    for (const char c : line) {
+        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) {
+            fail(what + " cannot have control characters");
+        }
+    }
+    content::Message result{event, {}, {}, {}};
+    std::size_t start = 0;
+    for (std::size_t open = line.find_first_of("{}"); open != std::string::npos;
+         open = line.find_first_of("{}", start)) {
+        const std::size_t close = line.find_first_of("{}", open + 1);
+        if (line[open] != '{' || close == std::string::npos ||
+            line[close] != '}' ||
+            !is_identifier(
+                std::string_view(line).substr(open + 1, close - open - 1))) {
+            fail(what + ": braces hold a field name, as in {name}");
+        }
+        result.texts.push_back(line.substr(start, open - start));
+        result.fields.push_back(line.substr(open + 1, close - open - 1));
+        start = close + 1;
+    }
+    result.texts.push_back(line.substr(start));
+    if (result.fields.size() > content::max_message_fields) {
+        fail(what + " has more than " +
+             std::to_string(content::max_message_fields) + " fields");
+    }
+    return result;
+}
+
+void Loader::link_message(content::Message &message) const {
+    const std::string what = "message " + content.events[message.event] + ": ";
+    message.refs.assign(content.entities.size(), {});
+    for (std::size_t type = 0; type < content.entities.size(); ++type) {
+        const content::EntityType &entity = content.entities[type];
+        if (!entity.machine ||
+            std::ranges::none_of(content.machines[*entity.machine].states,
+                                 [&](const content::State &state) {
+                                     return state.emit == message.event;
+                                 })) {
+            continue;
+        }
+        for (const std::string &name : message.fields) {
+            std::optional<content::FieldRef> found;
+            for (const content::ComponentValues &entry : entity.components) {
+                const auto field = content::find_named(
+                    content.components[entry.component].fields, name);
+                if (!field) {
+                    continue;
+                }
+                if (found) {
+                    fail(what + entity.name + " has more than one field '" +
+                         name + "'");
+                }
+                found = content::FieldRef{entry.component, *field};
+            }
+            if (!found) {
+                fail(what + entity.name + " has no field '" + name + "'");
+            }
+            message.refs[type].push_back(*found);
+        }
+    }
+}
+
+void Loader::finish() {
+    for (content::Message &message : content.messages) {
+        link_message(message);
+    }
     const auto check_speed = [&](const content::Behavior &behavior,
                                  const std::string &user) {
         const content::FieldRef speed =

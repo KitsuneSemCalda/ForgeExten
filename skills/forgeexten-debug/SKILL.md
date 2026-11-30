@@ -13,6 +13,7 @@ Without `--ticks` the world never stops (60 ticks per second); as an agent alway
 
 - `[info] tick N: event -> target` is an event sent by a scene.
 - `[info] tick N: event (entity)` is an event emitted by an entity entering a state.
+- In a game with `register.message`, `[info] tick N: <the message>` replaces it, and events without a message, spawns and removals appear only with `--debug`. A missing line usually means no message, an empty one, or the event was not emitted.
 - `[info] tick N: spawned name` and `destroyed name`. An entity not named by a scene shows as `type#index`.
 - `--debug` adds, for a targeted entity, an emitting one and a spawned one, `name state=...` and one line per component. It also prints `rule name sends event`. It does not print every tick, nor state changes that emit nothing.
 

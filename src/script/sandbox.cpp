@@ -44,11 +44,16 @@ void open_api(sol::state &lua, Loader &loader) {
     bind("machine", &Loader::machine);
     bind("rule", &Loader::rule);
     bind("scene", &Loader::scene);
+    bind("message", &Loader::message);
     sol::table override_api = api.create_named("override");
     override_api.set_function(
         "entity", [&loader](sol::object name, sol::object definition) {
             loader.override_entity(name, definition);
         });
+    override_api.set_function("message",
+                              [&loader](sol::object event, sol::object text) {
+                                  loader.override_message(event, text);
+                              });
 
     open_behaviors(lua);
 }

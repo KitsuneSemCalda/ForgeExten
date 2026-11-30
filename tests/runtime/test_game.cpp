@@ -517,3 +517,79 @@ TEST_CASE("conditions that lead to each other do not allocate or run away") {
     CHECK(game.emitted().size() == 1);
     CHECK(game.state(entity) == "b");
 }
+
+namespace {
+
+// Two senders that carry their `n` to one listener, which keeps it.
+const char *const carrying = R"lua(
+register.component('t:v', { kept = 0, n = 0, name = '', ok = true })
+register.machine('t:send', { with = { v = 't:v' }, initial = 'a', states = {
+    a = { on = { ['t:go'] = 'b' } },
+    b = { emit = { name = 't:hit', carry = 'v.n' } } } })
+register.machine('t:hear', { with = { v = 't:v' }, initial = 'a', states = {
+    a = { on = { ['t:heard'] = { to = 'b', store = 'v.kept' } } },
+    b = { emit = 't:got' } } })
+register.entity('t:weak', { components = { ['t:v'] = { n = 3 } },
+    machine = 't:send' })
+register.entity('t:strong', { components = { ['t:v'] = { n = 7.9 } },
+    machine = 't:send' })
+register.entity('t:ear', { components = { ['t:v'] = { kept = -1 } },
+    machine = 't:hear' })
+register.rule('t:r', { on = 't:hit', send = 't:heard', to = 't:ear' })
+)lua";
+
+content::EventId event_named(runtime::Game &game, const std::string &name) {
+    for (content::EventId i = 0; i < game.content().events.size(); ++i) {
+        if (game.content().events[i] == name) {
+            return i;
+        }
+    }
+    FAIL("unknown event ", name);
+    return 0;
+}
+
+} // namespace
+
+TEST_CASE("an event carries a number, the largest of those in a tick") {
+    runtime::Game game(script::load_script(carrying), 8);
+    game.spawn(1); // strong first, so that order does not decide
+    game.spawn(0);
+    const ecs::Entity ear = game.spawn(2);
+    game.send(event_named(game, "t:go"));
+    game.tick();
+    const long before = allocations;
+    game.tick(); // the rule delivers
+    const long after = allocations;
+    CHECK(after == before);
+    CHECK(game.state(ear) == "b");
+    CHECK(game.world().value(ear, 0, 0) == 7.9f); // kept
+}
+
+TEST_CASE("an event from outside carries nothing, so the field stays") {
+    runtime::Game game(script::load_script(carrying), 4);
+    const ecs::Entity ear = game.spawn(2);
+    game.send(event_named(game, "t:heard"), ear);
+    CHECK(game.state(ear) == "b");
+    CHECK(game.world().value(ear, 0, 0) == -1.0f);
+}
+
+TEST_CASE("a message is filled from the entity, even one that is gone") {
+    runtime::Game game(
+        script::load_script(
+            std::string(carrying) +
+            "register.machine('t:life', { initial = 'a', states = { "
+            "a = { on = { ['t:die'] = 'b' } }, "
+            "b = { emit = 't:died', destroy = true } } }) "
+            "register.entity('t:man', { components = { ['t:v'] = "
+            "{ name = 'Ana', n = 47.9 } }, machine = 't:life' }) "
+            "register.message('t:died', '{name}, {n} ({ok}).')"),
+        4);
+    const ecs::Entity man = game.spawn(3);
+    game.send(event_named(game, "t:die"));
+    game.tick();
+    fmt::memory_buffer line;
+    CHECK_FALSE(game.world().has(man, 0));
+    REQUIRE(game.emitted().size() == 1);
+    REQUIRE(game.describe(game.emitted().front(), line));
+    CHECK(std::string(line.data(), line.size()) == "Ana, 47 (true).");
+}

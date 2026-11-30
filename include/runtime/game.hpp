@@ -3,6 +3,8 @@
 #include "content/content.hpp"
 #include "ecs/world.hpp"
 
+#include <spdlog/fmt/fmt.h>
+
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -38,6 +40,9 @@ struct EntityView {
 struct EmittedEvent {
     ecs::Entity entity;
     content::EventId event;
+    std::uint32_t type = 0; // index into content().entities
+    // the fields of the event's message, read before the entity could go
+    std::array<float, content::max_message_fields> fields = {};
 };
 
 // A running game. Knows nothing about any particular kind of game.
@@ -69,6 +74,10 @@ class Game {
     // the rules to the events of the previous tick, runs the current states and
     // the systems, and last creates and destroys entities.
     void tick();
+
+    // Appends to `out` the message of an emitted event. False when the event
+    // has none, and then `out` is left alone.
+    bool describe(const EmittedEvent &event, fmt::memory_buffer &out) const;
 
     // The name of the entity's current state, if it has a machine.
     std::optional<std::string_view> state(ecs::Entity entity);
@@ -102,12 +111,15 @@ class Game {
     ecs::ComponentId type_component(std::size_t type) const;
 
     void deliver(std::size_t machine, ecs::Entity entity,
-                 content::EventId event);
+                 content::EventId event, std::optional<float> value);
     void enter(std::size_t machine, ecs::Entity entity, content::StateId state);
     // Calls deliver on every entity that has all of `required`.
     void broadcast(std::size_t machine, content::EventId event,
-                   std::span<const ecs::ComponentId> required);
-    void queue(content::EventId event);
+                   std::span<const ecs::ComponentId> required,
+                   std::optional<float> value);
+    // Of the values an event carries in one tick, the largest stays.
+    void queue(content::EventId event, std::optional<float> value);
+    const content::Message *message(content::EventId event) const;
     void apply_rules();
     bool run(const content::Behavior &behavior, ecs::Entity entity);
     void reserve_buffers();
@@ -119,6 +131,9 @@ class Game {
     // events the rules will see this tick and the next, without repeats
     std::vector<content::EventId> current_, next_;
     std::vector<char> queued_; // per event: already in next_
+    // per event: what it carries to the rules of this tick and of the next
+    std::vector<std::optional<float>> carried_, carrying_;
+    std::vector<std::optional<std::uint32_t>> message_of_; // per event
     std::vector<EmittedEvent> emitted_, emitting_;
     std::vector<char> logged_; // per entity and event: already in emitting_
     std::size_t emit_kinds_ = 0;
@@ -126,6 +141,7 @@ class Game {
     struct Name {
         std::string_view text; // into content_
         bool from_scene;
+        std::uint32_t type = 0;
     };
     struct Due {
         std::uint64_t tick;

@@ -61,6 +61,8 @@ struct System {
 struct Transition {
     EventId on;
     StateId target;
+    // where the number the event carries is kept, if it carries one
+    std::optional<FieldRef> store = std::nullopt;
 };
 
 // Holds while `value` is at least, or at most, `bound`.
@@ -79,6 +81,8 @@ struct State {
     bool destroy = false;        // the entity ceases to exist after this tick
     // checked every tick, before `run`; the first that holds is taken
     std::vector<Condition> when = {};
+    // the field whose value goes with `emit`, read when the state is entered
+    std::optional<FieldRef> carry = std::nullopt;
 };
 
 // How the entities of a type react: one state at a time.
@@ -150,6 +154,20 @@ struct Scene {
     std::vector<SceneEvent> events;
 };
 
+constexpr std::size_t max_message_bytes = 160;
+constexpr std::size_t max_message_fields = 8;
+
+// The line the log shows for an event, instead of its name. It is
+// texts[0] fields[0] texts[1] ... fields[n-1] texts[n], each field read from
+// the entity that emitted the event. An empty line hides the event.
+struct Message {
+    EventId event;
+    std::vector<std::string> texts;
+    std::vector<std::string> fields;
+    // per entity type, where each field is; empty for types that do not emit it
+    std::vector<std::vector<FieldRef>> refs;
+};
+
 struct Content {
     std::vector<ComponentType> components; // indexed by ecs::ComponentId
     std::vector<std::string> events;       // indexed by EventId
@@ -160,6 +178,7 @@ struct Content {
     std::vector<Rule> rules; // in registration order, which is delivery order
     std::vector<Scene> scenes;
     std::vector<Model> models; // those that some entity looks like
+    std::vector<Message> messages;
 };
 
 // Position of the item called `name`, if any.
