@@ -584,3 +584,70 @@ TEST_CASE("each person has a habit that is theirs alone") {
     CHECK(deeds.size() == habits.size());
     CHECK(habits.size() == 21); // 31 people, of whom 10 are still heirs
 }
+
+TEST_CASE("an heir has a day of their own, with lessons by age and practice") {
+    const char *child = "red_0006"; // three years old
+    const auto lesson = [&](float age, float level) {
+        Realm realm;
+        realm.value(child, "base:person", "age") = age;
+        realm.value(child, "base:craft", "level") = level;
+        realm.until(2, 10);
+        return std::pair{std::string(realm.state(child)),
+                         realm.value(child, "base:craft", "level") - level};
+    };
+    // too young to learn by doing
+    CHECK(lesson(3, 0).first == "heir_lesson");
+    CHECK(lesson(3, 0).second == 0.0f);
+    CHECK(lesson(8, 0).first == "heir_lesson_helping");
+    CHECK(lesson(8, 0).second > 0.0f);
+    CHECK(lesson(12, 0.5f).first == "heir_lesson_practicing");
+    CHECK(lesson(15, 0.8f).first == "heir_lesson_solo");
+    CHECK(lesson(20, 1.0f).first == "heir_lesson_master");
+
+    Realm realm;
+    realm.until(2, 2);
+    CHECK(realm.state(child) == "heir_sleeping");
+    realm.run(13); // 15h
+    CHECK(realm.state(child) == "heir_play");
+}
+
+TEST_CASE("an heir is told once to have mastered the craft") {
+    Realm realm;
+    const char *heir = "red_0005";
+    realm.value(heir, "base:craft", "level") = 0.9999f;
+    int told = 0;
+    for (int tick = 0; tick < 24 * 5; ++tick) {
+        realm.game.tick();
+        for (const runtime::EmittedEvent &event : realm.game.emitted()) {
+            told += realm.game.content().events[event.event] ==
+                    "base:red_0005_masters";
+        }
+    }
+    CHECK(told == 1);
+}
+
+TEST_CASE("whoever takes a post too soon is a novice until they master it") {
+    Realm realm;
+    const char *heir = "red_0005"; // twenty-two, almost there
+    const auto value = [&](const char *type, const char *field) {
+        return realm.value(heir, type, field);
+    };
+    const float attack = value("base:power", "attack");
+    const float guard = value("base:power", "guard");
+    REQUIRE(value("base:craft", "level") < 1.0f);
+    REQUIRE(realm.game.world().destroy(realm.people.at("red_0004"))); // parent
+    realm.tell(heir, "base:red_0005_succeeds_farmer");
+    realm.run(90);
+    REQUIRE(realm.state(heir).starts_with("farmer"));
+    CHECK(value("base:purse", "wage") == value("base:pay_farmer", "novice"));
+    CHECK(value("base:power", "attack") == attack - 3);
+    CHECK(value("base:power", "guard") == guard - 3);
+
+    // learning goes on at the post
+    realm.value(heir, "base:craft", "level") = 0.999f;
+    realm.run(24 * 4);
+    CHECK(value("base:craft", "level") == 1.0f);
+    CHECK(value("base:purse", "wage") == value("base:pay_farmer", "wage"));
+    CHECK(value("base:power", "attack") == attack);
+    CHECK(value("base:power", "guard") == guard);
+}

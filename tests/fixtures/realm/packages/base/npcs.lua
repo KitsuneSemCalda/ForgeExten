@@ -15,6 +15,10 @@
 --   the farmer tends the fields, the soldier passes the march on, the merchant
 --   sends the caravan and the healer treats the sick: a village does without
 --   whatever its people cannot do.
+-- A child has a day too: lessons in the family's craft in the morning and play
+-- or chores after noon. Before the age of seven they only watch; after it each
+-- lesson adds to what they know, and so does work at a post. Whoever takes a
+-- post knowing less than all of it earns and fights worse until they do.
 -- Someone who dies is succeeded only by a child, who waits for it and then
 -- takes the office the times call for: a family with a fortune makes a noble;
 -- else a village sacked in the last half minute, a soldier; else the last thing
@@ -33,6 +37,20 @@ register.component("base:person", {
     lifespan = 65, -- the age at which old age takes them
     father = 0, mother = 0, fortune = 0, noble_fortune = 60,
 })
+-- what someone knows of their craft, 1 being all of it. Only lessons from the
+-- age of `start` and work at a post add to it. A novice at a post has `proof`
+-- at 1, and is paid and armed in full on reaching it.
+register.component("base:craft", {
+    level = 1, none = 0, third = 0.333, most = 0.667, full = 1,
+    start = 7, pace = 0.0048, -- ten years of mornings from nothing to all
+    proof = 2, never = 2, instant = 1000000,
+    full_attack = 10, full_guard = 10, green_attack = 7, green_guard = 7,
+})
+local learn = behavior.move { value = "craft.level", to = "craft.full", speed = "craft.pace" }
+local function set(value, to, speed)
+    return behavior.move { value = value, to = to, speed = speed }
+end
+
 register.component("base:body", {
     health = 100, full = 100, dead = 0, critical = 15, wounded = 35,
     bleed = 60, ail = 5, heal = 40,
@@ -61,9 +79,10 @@ local trades = {
 }
 local terms = { "wage", "upkeep", "enough", "rank" }
 
--- what each trade pays, for whoever takes it up during the game
+-- what each trade pays, for whoever takes it up during the game; a novice at it
+-- gets half
 for _, office in ipairs(order) do
-    local pay = { instant = 1000000 }
+    local pay = { instant = 1000000, novice = trades[office].wage // 2 }
     for _, term in ipairs(terms) do
         pay[term] = trades[office][term]
     end
@@ -73,6 +92,10 @@ end
 -- how long ago the child's village was sacked, from 0 to forgotten
 register.component("base:memory", {
     since = 0, zero = 0, forgotten = 1, fading = 0.0333333, instant = 1000000,
+})
+register.system("base:forget", {
+    with = { memory = "base:memory" },
+    run = behavior.move { value = "memory.since", to = "memory.forgotten", speed = "memory.fading" },
 })
 register.component("base:attributes", {
     strength = 5, agility = 5, dexterity = 5, defense = 5, charm = 5,
@@ -115,7 +138,7 @@ local with = {
     noble = "base:pay_noble", farmer = "base:pay_farmer", soldier = "base:pay_soldier",
     merchant = "base:pay_merchant", healer = "base:pay_healer",
     attributes = "base:attributes", power = "base:power", foe = "base:foe",
-    goal = "base:goal", spots = "base:spots",
+    goal = "base:goal", spots = "base:spots", craft = "base:craft",
 }
 
 -- the first that holds wins, so this is the order of what matters most
@@ -378,7 +401,25 @@ local function life(v, office, id, habit)
     for _, name in ipairs({ "work", "second" }) do
         local place, text = routine[name][1], routine[name][2]
         walk(name, place, office == "noble" and place == "home" and "vai ao salão" or nil)
-        part(name, text, { emit = at_post }, true)
+        part(name, text, { emit = at_post, run = learn }, true)
+        table.insert(states[name].when, 1,
+            { value = "craft.level", at_least = "craft.proof", to = "proving" })
+    end
+    -- the novice has learnt it all: full pay and arms, told once
+    states.proving = {
+        emit = event(id .. "_masters"),
+        run = set("purse.wage", office .. ".wage", office .. ".instant"),
+        done = "proving_attack",
+    }
+    states.proving_attack = {
+        run = set("power.attack", "craft.full_attack", "craft.instant"), done = "proving_guard",
+    }
+    states.proving_guard = {
+        run = set("power.guard", "craft.full_guard", "craft.instant"), done = "proved",
+    }
+    states.proved = { run = set("craft.proof", "craft.never", "craft.instant"), done = "idle" }
+    for _, name in ipairs({ "proving", "proving_attack", "proving_guard", "proved" }) do
+        says[name] = "mostra que domina o ofício"
     end
     walk("fair", "market", "vai para a feira")
     part("fair", routine.fair, { emit = at_post })
@@ -480,51 +521,136 @@ local function life(v, office, id, habit)
 end
 
 -- What a child remembers of the village while waiting, and the office it leads
--- to. A sacking drowns out everything else until it fades.
+-- to. A sacking drowns out everything else until it fades. `free` is the state
+-- out of any hour; the states of the day are named after it.
 local memories = {
-    { name = "heir" },
-    { name = "heir_hunger", heard = "hungry", office = "farmer" },
-    { name = "heir_plenty", heard = "surplus", office = "merchant" },
-    { name = "heir_war", heard = "sacked", office = "soldier" },
+    { name = "heir", free = "heir" },
+    { name = "heir_hunger", free = "heir_hunger", heard = "hungry", office = "farmer" },
+    { name = "heir_plenty", free = "heir_plenty", heard = "surplus", office = "merchant" },
+    { name = "heir_war", free = "heir_war_fading", heard = "sacked", office = "soldier" },
 }
+
+-- where each family's craft is learnt, what it is about and where the walk goes
+local crafts = {
+    noble = { place = "home", with = "o governo", to = "vai ao salão aprender" },
+    farmer = { place = "field", with = "a lavoura", to = "sai para o campo aprender" },
+    soldier = { place = "wall", with = "as armas", to = "sobe à muralha aprender" },
+    merchant = { place = "market", with = "o comércio", to = "vai ao mercado aprender" },
+    healer = { place = "field", with = "as ervas", to = "sai para o mato aprender" },
+}
+
+-- A child's day in each memory: `states` and what they say in `says`.
+local function childhood(states, v, id, family, offices_left, says)
+    local craft = crafts[family]
+    -- the hour the sun marks, and what is begun then
+    local day = {
+        dawn = "breakfast", work_time = "to_lesson", noon = "lunch", afternoon = "play",
+        dusk = "to_supper", evening = "hearth", bedtime = "to_bed", fair_time = "to_fair",
+    }
+    for _, memory in ipairs(memories) do
+        local function named(part)
+            return memory.free .. "_" .. part
+        end
+        -- what is heard in `part`: the hour, what happens to the village and
+        -- the post falling to the child
+        local function heard(part, marks)
+            local on = {}
+            for hour, begun in pairs(marks or day) do
+                on[event(hour)] = named(begun)
+            end
+            for _, office in ipairs(offices_left) do
+                on[event(id .. "_succeeds_" .. office)] = "asking_" .. memory.name .. "_" .. office
+            end
+            on[event(v .. "_sacked")] = "heir_war"
+            if memory.name ~= "heir_war" then
+                for _, other in ipairs(memories) do
+                    if other.heard and other.name ~= "heir_war" and other.name ~= memory.name then
+                        on[event(v .. "_" .. other.heard)] =
+                            part and other.free .. "_" .. part or other.free
+                    end
+                end
+            end
+            return on
+        end
+        local function put(name, part, state, text, marks)
+            if memory.name == "heir_war" then
+                -- the fright wears off wherever they are
+                state.when = state.when or {}
+                table.insert(state.when, 1, {
+                    value = "memory.since", at_least = "memory.forgotten",
+                    to = part and "heir_" .. part or "heir",
+                })
+            end
+            state.on = heard(part, marks)
+            states[name], says[name] = state, text
+        end
+        local function part(name, state, text, marks)
+            put(named(name), name, state, text, marks)
+        end
+        local function walk(name, place, text)
+            part("to_" .. name,
+                { run = set("goal.z", "spots." .. place, "spots.instant"), done = named(name) },
+                text)
+        end
+
+        put(memory.free, nil, {}, "está em casa")
+
+        walk("lesson", craft.place, craft.to)
+        -- the stage follows age first and then what is known
+        local known = "(saber {level%}%)"
+        local mastered = { value = "craft.level", at_least = "craft.full",
+            to = named("lesson_master") }
+        local most = { value = "craft.level", at_least = "craft.most", to = named("lesson_solo") }
+        local third = { value = "craft.level", at_least = "craft.third",
+            to = named("lesson_practicing") }
+        local old_enough = { value = "person.age", at_least = "craft.start",
+            to = named("lesson_helping") }
+        part("lesson", { when = { mastered, most, third, old_enough } },
+            "brinca e observa como se lida com " .. craft.with)
+        part("lesson_helping", { when = { third }, run = learn },
+            "ajuda a família com " .. craft.with .. " " .. known)
+        part("lesson_practicing", { when = { most }, run = learn },
+            "pratica com " .. craft.with .. " " .. known)
+        -- the last lesson ends in mastery, which is told only then
+        part("lesson_solo", { run = learn, done = named("lesson_mastering") },
+            "já lida quase só com " .. craft.with .. " " .. known)
+        part("lesson_mastering", { emit = event(id .. "_masters") },
+            "domina o ofício da família")
+        part("lesson_master", {}, "domina o ofício da família")
+
+        part("breakfast", { run = set("needs.hunger", "needs.zero", "needs.eating") },
+            "toma o café")
+        part("lunch", { run = set("needs.hunger", "needs.zero", "needs.eating") }, "almoça")
+        part("play", { when = { { value = "person.age", at_least = "craft.start",
+            to = named("chores") } } }, "brinca na rua")
+        part("chores", {}, "ajuda nas tarefas de casa")
+        walk("supper", "home", "volta para casa")
+        part("supper", { run = set("needs.hunger", "needs.zero", "needs.eating") }, "janta")
+        part("hearth", {}, "escuta histórias junto ao fogo")
+        walk("bed", "home", "se recolhe")
+        states[named("to_bed")].done = named("sleeping")
+        part("sleeping", {}, "dorme", { dawn = "breakfast" })
+        walk("fair", "market", "vai para a feira")
+        part("fair", {}, "passeia pela feira")
+    end
+
+    -- a sacking starts the memory over, whatever it interrupts
+    states.heir_war = {
+        run = set("memory.since", "memory.zero", "memory.instant"),
+        done = "heir_war_fading",
+        on = {},
+    }
+    for _, office in ipairs(offices_left) do
+        states.heir_war.on[event(id .. "_succeeds_" .. office)] = "asking_heir_war_" .. office
+    end
+    says.heir_war = "se esconde do saque"
+end
 
 -- The states of someone who waits for a parent, who may hold any of `offices`,
 -- and then takes an office.
-local function inheritance(states, v, id, offices_left, possible, starts)
-    local function succeeds(memory)
-        local on = {}
-        for _, office in ipairs(offices_left) do
-            on[event(id .. "_succeeds_" .. office)] = "asking_" .. memory .. "_" .. office
-        end
-        return on
-    end
+local function inheritance(states, v, id, family, offices_left, possible, starts, says)
+    childhood(states, v, id, family, offices_left, says)
     for _, memory in ipairs(memories) do
-        local on = succeeds(memory.name)
-        if memory.name ~= "heir_war" then
-            for _, other in ipairs(memories) do
-                if other.heard and other.name ~= memory.name then
-                    on[event(v .. "_" .. other.heard)] = other.name
-                end
-            end
-        end
-        states[memory.name] = { on = on }
-        if memory.name == "heir_war" then
-            states.heir_war = {
-                on = on,
-                run = behavior.move {
-                    value = "memory.since", to = "memory.zero", speed = "memory.instant",
-                },
-                done = "heir_war_fading",
-            }
-            states.heir_war_fading = {
-                -- another sacking starts it over
-                on = merged(on, { [event(v .. "_sacked")] = "heir_war" }),
-                run = behavior.move {
-                    value = "memory.since", to = "memory.forgotten", speed = "memory.fading",
-                },
-                done = "heir",
-            }
-        end
         for _, left in ipairs(offices_left) do
             local choosing = "choosing_" .. memory.name .. "_" .. left
             -- if no one else answers for the parent's office, the child takes it
@@ -551,10 +677,32 @@ local function inheritance(states, v, id, offices_left, possible, starts)
                     value = holder .. "." .. term, to = office .. "." .. term,
                     speed = office .. ".instant",
                 },
-                done = i < #terms and "take_" .. office .. "_" .. (i + 1) or starts[office],
+                done = i < #terms and "take_" .. office .. "_" .. (i + 1)
+                    or "take_" .. office .. "_check",
             }
             name = "take_" .. office .. "_" .. (i + 1)
         end
+        -- whoever does not know it all yet starts as a novice
+        local function green(step)
+            return "take_" .. office .. "_green_" .. step
+        end
+        states["take_" .. office .. "_check"] = {
+            when = { { value = "craft.level", at_least = "craft.full", to = starts[office] } },
+            run = pass,
+            done = green(1),
+        }
+        states[green(1)] = {
+            run = set("purse.wage", office .. ".novice", office .. ".instant"), done = green(2),
+        }
+        states[green(2)] = {
+            run = set("power.attack", "craft.green_attack", "craft.instant"), done = green(3),
+        }
+        states[green(3)] = {
+            run = set("power.guard", "craft.green_guard", "craft.instant"), done = green(4),
+        }
+        states[green(4)] = {
+            run = set("craft.proof", "craft.full", "craft.instant"), done = starts[office],
+        }
     end
 end
 
@@ -638,9 +786,10 @@ local code = 0
 -- What someone in a state is doing. The state is "office_deed", or one of
 -- those of an heir; `says` has the words for the states of the day.
 local function doing_in(state, e, says)
-    if state:match("^heir") then
-        return "aprende o ofício da família"
-    elseif state:match("^asking") then
+    if says[state] then
+        return says[state]
+    end
+    if state:match("^asking") then
         return "pergunta quem ocupa o posto"
     end
     if state:match("^take_") then
@@ -648,9 +797,6 @@ local function doing_in(state, e, says)
     end
     if state:match("^choosing_") then
         return "escolhe seu caminho"
-    end
-    if says[state] then
-        return says[state]
     end
     local deed = state:match("^%a+_(.+)$")
     local deeds = {
@@ -726,7 +872,7 @@ local function line_of(i, family, line, column, row)
             end
         end
         if parent then
-            inheritance(states, v, name, parent.offices, possible, starts)
+            inheritance(states, v, name, family, parent.offices, possible, starts, says)
         end
         register.machine(event(name .. "_life"), {
             with = with,
@@ -757,6 +903,15 @@ local function line_of(i, family, line, column, row)
                     guard = attributes.defense + attributes.agility + 3,
                 },
                 ["base:foe"] = {},
+                -- the first of a line know their craft; a child knows some of
+                -- it by the years past seven
+                ["base:craft"] = {
+                    level = parent and math.max(0, math.min(1, (someone[3] - 7) / 18)) or 1,
+                    full_attack = attributes.strength + attributes.dexterity,
+                    full_guard = attributes.defense + attributes.agility + 3,
+                    green_attack = attributes.strength + attributes.dexterity - 3,
+                    green_guard = attributes.defense + attributes.agility,
+                },
                 ["base:social"] = { rank = trade.rank },
                 ["base:purse"] = {
                     money = trade.money, wage = trade.wage, upkeep = trade.upkeep,
@@ -787,6 +942,11 @@ local function line_of(i, family, line, column, row)
         end
         say(name .. "_wounded", who .. " cai ferid" .. e .. " na " .. here .. ".")
         say(name .. "_resisted", who .. " (guarda {guard}) apara o golpe dos saqueadores.")
+        if parent then
+            say(name .. "_masters", who .. " agora domina o ofício.")
+        else
+            say(name .. "_masters", "")
+        end
         for _, office in ipairs(possible) do
             local word = words[office][female and 2 or 1]
             say(name .. "_dies_" .. office,
