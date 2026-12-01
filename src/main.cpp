@@ -1,6 +1,7 @@
 #include "project/project.hpp"
 #include "render/renderer.hpp"
 #include "runtime/game.hpp"
+#include "runtime/play.hpp"
 #include "script/script.hpp"
 
 #include <spdlog/spdlog.h>
@@ -11,9 +12,11 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <iostream>
 #include <iterator>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -228,6 +231,94 @@ void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
     }
 }
 
+// False, with the error told, when `text` is not a whole number.
+bool read_count(std::string_view text, std::uint64_t &count) {
+    const auto [end, error] =
+        std::from_chars(text.data(), text.data() + text.size(), count);
+    return !text.empty() && error == std::errc{} &&
+           end == text.data() + text.size();
+}
+
+// The role called `wanted`, or the one the player picks when there is a choice.
+std::optional<std::size_t> pick_role(const content::Content &content,
+                                     std::string_view wanted) {
+    if (!wanted.empty()) {
+        const auto found = content::find_named(content.roles, wanted);
+        if (!found) {
+            spdlog::error("no role '{}'", wanted);
+            return std::nullopt;
+        }
+        return *found;
+    }
+    if (content.roles.size() == 1) {
+        return 0;
+    }
+    spdlog::info("Quem você será?");
+    for (std::size_t i = 0; i < content.roles.size(); ++i) {
+        spdlog::info("  {}) {}", i + 1, content.roles[i].title);
+    }
+    std::string answer;
+    while (std::getline(std::cin, answer) && answer != "q") {
+        std::uint64_t number = 0;
+        if (read_count(answer, number) && number >= 1 &&
+            number <= content.roles.size()) {
+            return number - 1;
+        }
+        spdlog::info("Digite de 1 a {} ou q) sair.", content.roles.size());
+    }
+    return std::nullopt;
+}
+
+int play_game(int argc, char **argv) {
+    const char *directory = "packages";
+    std::string_view wanted;
+    std::optional<std::uint64_t> ticks;
+    for (int i = 0; i < argc; ++i) {
+        const std::string_view argument = argv[i];
+        if (argument == "--role") {
+            wanted = i + 1 < argc ? argv[++i] : "";
+            if (wanted.empty()) {
+                spdlog::error("--role needs a name");
+                return 1;
+            }
+        } else if (argument == "--ticks") {
+            std::uint64_t count = 0;
+            if (!read_count(i + 1 < argc ? argv[++i] : "", count)) {
+                spdlog::error("--ticks needs a number");
+                return 1;
+            }
+            ticks = count;
+        } else {
+            directory = argv[i];
+        }
+    }
+    content::Content content;
+    try {
+        content = script::load_packages(directory);
+    } catch (const std::exception &error) {
+        spdlog::error("boot failed: {}", error.what());
+        return 1;
+    }
+    if (content.scenes.empty() || content.roles.empty()) {
+        spdlog::error("nothing to play: a game needs a scene and a role");
+        return 1;
+    }
+    // the story, without the marks of a log
+    spdlog::set_pattern("%v");
+    spdlog::flush_on(spdlog::level::info);
+    const auto role = pick_role(content, wanted);
+    if (!role) {
+        return wanted.empty() ? 0 : 1;
+    }
+    runtime::take_role(content, *role);
+    runtime::Game game(std::move(content), 64);
+    game.load(0);
+    runtime::play_role(
+        game, game.content().roles[*role], std::cin,
+        [](std::string_view line) { spdlog::info("{}", line); }, ticks);
+    return 0;
+}
+
 int run(int argc, char **argv) {
     const char *directory = "packages";
     std::optional<std::uint64_t> ticks;
@@ -239,12 +330,8 @@ int run(int argc, char **argv) {
         } else if (argument == "--window") {
             window = true;
         } else if (argument == "--ticks") {
-            const std::string_view text = i + 1 < argc ? argv[++i] : "";
             std::uint64_t count = 0;
-            const auto [end, error] =
-                std::from_chars(text.data(), text.data() + text.size(), count);
-            if (text.empty() || error != std::errc{} ||
-                end != text.data() + text.size()) {
+            if (!read_count(i + 1 < argc ? argv[++i] : "", count)) {
                 spdlog::error("--ticks needs a number");
                 return 1;
             }
@@ -322,6 +409,8 @@ void log_usage() {
     spdlog::info("usage: ForgeExten new <name>");
     spdlog::info("       ForgeExten run [--debug] [--window] [--ticks N] "
                  "[packages directory]");
+    spdlog::info("       ForgeExten play [--role name] [--ticks N] "
+                 "[packages directory]");
     spdlog::info("       ForgeExten skills install");
 }
 
@@ -333,6 +422,9 @@ int main(int argc, char **argv) {
     const std::string_view command = argc > 1 ? argv[1] : "";
     if (command == "new" && argc == 3) {
         return new_game(argv[2]);
+    }
+    if (command == "play") {
+        return play_game(argc - 2, argv + 2);
     }
     if (command == "run") {
         return run(argc - 2, argv + 2);

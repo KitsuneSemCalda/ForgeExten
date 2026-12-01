@@ -54,12 +54,14 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    void role(const sol::object &name_value, const sol::object &definition);
+
     // Checks and links that need every registration to be in.
     void finish();
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_, texts_, messages_, activities_;
+        events_, models_, texts_, messages_, activities_, roles_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -99,6 +101,11 @@ class Loader {
     template <class About>
     void link_sentence(content::Sentence &sentence, const std::string &what,
                        About about) const;
+    content::Choice read_choice(const sol::object &value,
+                                const std::string &what);
+    // The checks of a role that need every machine and rule to be in.
+    void finish_role(content::Role &role);
+
     // Fails unless the current package depends on the one that owns `name`.
     void check_may_override(const std::string &name) const;
     // The machine and state of an activity, and its key in activities_.

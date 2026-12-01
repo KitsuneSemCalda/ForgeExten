@@ -577,7 +577,154 @@ void Loader::link_sentence(content::Sentence &sentence, const std::string &what,
     }
 }
 
+content::Choice Loader::read_choice(const sol::object &value,
+                                    const std::string &what) {
+    const Table table = read_table(value, what);
+    reject_unknown_keys(table, what, {"on", "text", "options"});
+    content::Choice result;
+    result.on = event_id(read_name(take(table, "on"), what + ".on"));
+    result.text = read_sentence(take(table, "text"), what + ".text");
+    const std::string options = what + ".options";
+    for (const auto &item : read_list(take(table, "options"), options)) {
+        const Table entry = read_table(item, options);
+        reject_unknown_keys(entry, options, {"text", "send"});
+        result.options.push_back(
+            {read_sentence(take(entry, "text"), options + ".text"),
+             event_id(read_name(take(entry, "send"), options + ".send"))});
+    }
+    if (result.options.empty() ||
+        result.options.size() > content::max_choice_options) {
+        fail(options + " needs 1 to " +
+             std::to_string(content::max_choice_options) + " of them");
+    }
+    return result;
+}
+
+void Loader::role(const sol::object &name_value,
+                  const sol::object &definition) {
+    content::Role result;
+    result.name = new_name(roles_, name_value, "role name");
+    const std::string &name = result.name;
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name,
+                        {"title", "set", "news", "watch", "choices"});
+    result.title = read_string(take(table, "title"), name + ".title");
+    const auto entity_type = [&](const std::string &type,
+                                 const std::string &what) {
+        const auto index = position_of(entities_, type);
+        if (!index) {
+            fail(what + ": unknown entity '" + type + "'");
+        }
+        return std::size_t{*index};
+    };
+    if (const auto set = take(table, "set"); !is_nil(set)) {
+        const std::string what = name + ".set";
+        for (const auto &[type, components] : read_table(set, what)) {
+            const std::size_t index = entity_type(type, what);
+            const std::string where = what + "." + type;
+            for (const auto &[component, values] :
+                 read_table(components, where)) {
+                const ecs::ComponentId id = component_id(component, where);
+                if (std::ranges::find(content.entities[index].components, id,
+                                      &content::ComponentValues::component) ==
+                    content.entities[index].components.end()) {
+                    fail(where + " has no " + component);
+                }
+                const content::ComponentType &kind = content.components[id];
+                const std::string inside = where + "." + component;
+                for (const auto &[field, value] : read_table(values, inside)) {
+                    const auto at = content::find_named(kind.fields, field);
+                    if (!at) {
+                        fail(inside + " has unknown key '" + field + "'");
+                    }
+                    result.set.push_back(
+                        {index,
+                         {id, *at},
+                         field_value(value, kind.fields[*at].type,
+                                     inside + "." + field)});
+                }
+            }
+        }
+    }
+    if (const auto news = take(table, "news"); !is_nil(news)) {
+        const std::string what = name + ".news";
+        for (const auto &value : read_list(news, what)) {
+            result.news.push_back(event_id(read_name(value, what)));
+        }
+    }
+    if (const auto watch = take(table, "watch"); !is_nil(watch)) {
+        const std::string what = name + ".watch";
+        for (const auto &value : read_list(watch, what)) {
+            result.watch.push_back(entity_type(read_string(value, what), what));
+        }
+    }
+    if (const auto choices = take(table, "choices"); !is_nil(choices)) {
+        const std::string what = name + ".choices";
+        for (const auto &value : read_list(choices, what)) {
+            result.choices.push_back(read_choice(value, what));
+        }
+    }
+    VERIFY(
+        roles_.insert(name, static_cast<std::uint32_t>(content.roles.size())));
+    content.roles.push_back(std::move(result));
+}
+
+void Loader::finish_role(content::Role &role) {
+    const auto emits = [&](std::uint32_t machine, content::EventId event) {
+        return std::ranges::any_of(
+            content.machines[machine].states,
+            [&](const content::State &state) { return state.emit == event; });
+    };
+    const auto check_emitted = [&](content::EventId event,
+                                   const std::string &what) {
+        for (std::uint32_t m = 0; m < content.machines.size(); ++m) {
+            if (emits(m, event)) {
+                return;
+            }
+        }
+        fail(what + ": no state emits '" + content.events[event] + "'");
+    };
+    const auto check_heard = [&](content::EventId event,
+                                 const std::string &what) {
+        const auto rules = [&](const content::Rule &rule) {
+            return rule.on == event;
+        };
+        const auto machines = [&](const content::Machine &machine) {
+            return std::ranges::any_of(
+                machine.states, [&](const content::State &state) {
+                    return std::ranges::any_of(
+                        state.transitions,
+                        [&](const content::Transition &transition) {
+                            return transition.on == event;
+                        });
+                });
+        };
+        if (!std::ranges::any_of(content.rules, rules) &&
+            !std::ranges::any_of(content.machines, machines)) {
+            fail(what + ": nothing hears '" + content.events[event] + "'");
+        }
+    };
+    for (const content::EventId event : role.news) {
+        check_emitted(event, role.name + ".news");
+    }
+    for (content::Choice &choice : role.choices) {
+        const std::string what = role.name + ".choices";
+        check_emitted(choice.on, what);
+        const auto asker = [&](std::uint32_t machine) {
+            return emits(machine, choice.on);
+        };
+        link_sentence(choice.text, what + ": ", asker);
+        for (content::Option &option : choice.options) {
+            check_heard(option.send, what);
+            link_sentence(option.text, what + ": ", asker);
+        }
+    }
+}
+
 void Loader::finish() {
+    for (content::Role &role : content.roles) {
+        finish_role(role);
+    }
     for (content::Message &message : content.messages) {
         link_sentence(message,
                       "message " + content.events[message.event] + ": ",

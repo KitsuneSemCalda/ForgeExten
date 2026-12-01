@@ -172,6 +172,22 @@ To give each character values of its own, register one type per character (`demo
 - It changes only how ticks are told. `move` speeds stay per real second at 60 ticks a second, so with one tick an hour, covering a range in `n` hours takes `speed = range * 60 / n`.
 - There is no built-in day or night: make an entity whose states emit them, and rules that tell whoever cares.
 
+## Roles
+
+`register.role(name, { title, set, news, watch, choices })` makes the game playable with `ForgeExten play`. Without a role there is nothing to play; `run` ignores roles.
+
+- `title` is shown to the player, also when there are several roles to pick from.
+- `set` maps entity types to components to values, shaped like `components` in `register.entity`: what those types start with for whoever plays this role, and only then. Use it to turn on a field, such as `ruled = 1`, that a `when` reads to ask instead of deciding.
+- `news` is a list of events whose message lines the player is told. Everything else is silent.
+- `watch` is a list of entity types whose activity lines are shown before each choice.
+- `choices` is a list of `{ on, text, options }`. When an entity emits `on`, time stops and the player is asked `text`, with 1 to 9 `options` of `{ text, send }`. The chosen `send` goes to every entity, as a scene event without target does, so give it a name only the asker listens to. Texts take `{field}`s of the entity that asked, as messages do.
+- A state that asks must wait: no `run` or `done` that leaves it, and an `on` for each option's `send`.
+- Options have no conditions: emit a different event for each situation, each with its own choice.
+- The same event asks once a tick, however many entities emit it.
+- The boot fails when no state emits a `news` or `on` event, or nothing hears a `send`.
+- A world that asks nothing for a calendar year (an hour of running without a calendar) stops to let the player leave.
+- Roles cannot be overridden by a mod.
+
 ## Appearance
 
 Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
@@ -197,5 +213,7 @@ Scene events that are due are applied first, and rules answer what waited. Then 
 | `behavior.move { value, to, speed }` | three number fields, all required | Takes `value` toward `to` by `speed` per second. Finished when it arrives. `speed` must be greater than zero |
 
 ## Check the result
+
+To try a role as an agent, pipe the answers, one a line, and bound the run: `printf '1\n2\nq\n' | ForgeExten play --role demo:lord --ticks 600`. The end of the input leaves the game.
 
 `ForgeExten run` goes on at 60 ticks per second until interrupted, so as an agent always use `ForgeExten run --ticks 600` in the game folder, which runs 600 ticks at once and stops. Add `--debug` to see field values. Use the `forgeexten-debug` skill when the boot fails or the log is not what you expect.

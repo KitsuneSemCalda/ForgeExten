@@ -106,12 +106,17 @@ class Game {
     bool describe(const EmittedEvent &event, fmt::memory_buffer &out) const;
 
     // Replaces `out` with what the entities are doing now, machine by machine,
-    // leaving out those whose event the last tick already told.
+    // leaving out those whose event the last tick already told, unless `all`.
     // Allocates only if `out` lacks room for world().capacity() entities.
-    void doing(std::vector<Doing> &out);
+    void doing(std::vector<Doing> &out, bool all = false);
 
     // Appends to `out` the sentence of an activity, with the values of now.
     void describe(const Doing &doing, fmt::memory_buffer &out);
+
+    // Appends to `out` a sentence about a living entity of the given type,
+    // which the sentence must have been linked for, with the values of now.
+    void describe(const content::Sentence &sentence, ecs::Entity entity,
+                  std::uint32_t type, fmt::memory_buffer &out);
 
     // The name of the entity's current state, if it has a machine.
     std::optional<std::string_view> state(ecs::Entity entity);

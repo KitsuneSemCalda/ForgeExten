@@ -188,6 +188,38 @@ struct Calendar {
     std::vector<Part> parts;
 };
 
+constexpr std::size_t max_choice_options = 9;
+
+// What a player can answer: `send` goes to every entity, as from outside.
+struct Option {
+    Sentence text;
+    EventId send = 0;
+};
+
+// Asked when an entity emits `on`. The texts are about that entity.
+struct Choice {
+    EventId on = 0;
+    Sentence text;
+    std::vector<Option> options;
+};
+
+// A value an entity type starts with for whoever plays a role.
+struct RoleValue {
+    std::size_t type; // index into Content::entities
+    FieldRef field;
+    float value;
+};
+
+// Who a player can be: what is theirs to see and to decide.
+struct Role {
+    std::string name;
+    std::string title;
+    std::vector<RoleValue> set;
+    std::vector<EventId> news;      // whose lines the player is told
+    std::vector<std::size_t> watch; // entity types shown before a choice
+    std::vector<Choice> choices;
+};
+
 struct Content {
     std::vector<ComponentType> components; // indexed by ecs::ComponentId
     std::vector<std::string> events;       // indexed by EventId
@@ -201,6 +233,7 @@ struct Content {
     std::vector<Message> messages;
     std::vector<Activity> activities;
     std::optional<Calendar> calendar;
+    std::vector<Role> roles;
 };
 
 // Position of the item called `name`, if any.

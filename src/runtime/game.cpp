@@ -294,15 +294,21 @@ bool Game::describe(const EmittedEvent &event, fmt::memory_buffer &out) const {
 
 void Game::describe(const Doing &doing, fmt::memory_buffer &out) {
     VERIFY(doing.activity < content_.activities.size());
+    describe(content_.activities[doing.activity], doing.entity, doing.type,
+             out);
+}
+
+void Game::describe(const content::Sentence &sentence, ecs::Entity entity,
+                    std::uint32_t type, fmt::memory_buffer &out) {
     write(
-        content_.activities[doing.activity], doing.type,
+        sentence, type,
         [&](std::size_t, content::FieldRef ref) {
-            return at(world_, doing.entity, ref);
+            return at(world_, entity, ref);
         },
         out);
 }
 
-void Game::doing(std::vector<Doing> &out) {
+void Game::doing(std::vector<Doing> &out, bool all) {
     out.clear();
     std::ranges::fill(told_, 0);
     for (const EmittedEvent &event : emitted_) {
@@ -318,7 +324,7 @@ void Game::doing(std::vector<Doing> &out) {
             const auto state = static_cast<std::size_t>(
                 world_.value(entity, state_component(m), 0));
             const auto activity = activity_of_[m][state];
-            if (activity && told_[entity.index] == 0) {
+            if (activity && (all || told_[entity.index] == 0)) {
                 out.push_back({entity, *activity, names_[entity.index].type});
             }
         });

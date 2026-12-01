@@ -12,6 +12,7 @@ ForgeExten new my_game      # a-z, 0-9 and _; refuses an existing path
 cd my_game
 ForgeExten run              # runs ./packages until interrupted
 ForgeExten run --ticks 600  # runs 600 ticks at once and stops
+ForgeExten play             # plays a role, asking choices in the terminal
 ```
 
 ```
