@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "runtime/game.hpp"
+#include "runtime/play.hpp"
 #include "script/script.hpp"
 
 #include <algorithm>
@@ -650,4 +651,127 @@ TEST_CASE("whoever takes a post too soon is a novice until they master it") {
     CHECK(value("base:purse", "wage") == value("base:pay_farmer", "wage"));
     CHECK(value("base:power", "attack") == attack);
     CHECK(value("base:power", "guard") == guard);
+}
+
+namespace {
+
+// The realm as played by whoever rules the red village.
+content::Content ruled_realm() {
+    content::Content content =
+        script::load_packages("tests/fixtures/realm/packages");
+    runtime::take_role(
+        content, content::find_named(content.roles, "base:rule_red").value());
+    return content;
+}
+
+} // namespace
+
+TEST_CASE("each village can be played, and only a player is asked") {
+    const content::Content content =
+        script::load_packages("tests/fixtures/realm/packages");
+    CHECK(content.roles.size() == 3);
+
+    Realm realm; // nobody plays
+    for (int tick = 0; tick < 24 * 400; ++tick) {
+        realm.game.tick();
+        for (const runtime::EmittedEvent &event : realm.game.emitted()) {
+            const std::string &name = realm.game.content().events[event.event];
+            REQUIRE(name.find("_asks_") == std::string::npos);
+        }
+    }
+}
+
+TEST_CASE("a ruler is asked about war, food, family and the people") {
+    content::Content content = ruled_realm();
+    const content::Role role = content.roles.front();
+    runtime::Game game(std::move(content), 64);
+    game.load(0);
+    std::set<std::string> asked;
+    for (int tick = 0; tick < 24 * 365 * 8; ++tick) {
+        game.tick();
+        for (const content::Choice &choice : role.choices) {
+            const auto found = std::ranges::find(game.emitted(), choice.on,
+                                                 &runtime::EmittedEvent::event);
+            if (found == game.emitted().end()) {
+                continue;
+            }
+            asked.insert(game.content().events[choice.on]);
+            // the first option, as someone eager would
+            game.send(choice.options.front().send);
+        }
+    }
+    const auto any = [&](const char *part) {
+        return std::ranges::any_of(asked, [&](const std::string &name) {
+            return name.find(part) != std::string::npos;
+        });
+    };
+    CHECK(any("red_asks_council"));
+    CHECK(any("red_asks_hunger"));
+    CHECK(any("red_asks_surplus"));
+    CHECK(any("red_asks_revenge"));
+    CHECK(any("_asks_study"));
+    CHECK(any("red_asks_healer"));
+}
+
+TEST_CASE("what the ruler orders happens") {
+    const auto play = [&](int ticks, const std::string &order) {
+        runtime::Game game(ruled_realm(), 64);
+        game.load(0);
+        std::set<std::string> told;
+        bool ordered = false;
+        for (int tick = 0; tick < ticks; ++tick) {
+            game.tick();
+            for (const runtime::EmittedEvent &event : game.emitted()) {
+                const std::string &name = game.content().events[event.event];
+                told.insert(name);
+                if (name == "base:red_asks_council" && !ordered) {
+                    ordered = true;
+                    const auto sent =
+                        std::ranges::find(game.content().events, order);
+                    REQUIRE(sent != game.content().events.end());
+                    game.send(static_cast<content::EventId>(
+                        sent - game.content().events.begin()));
+                }
+            }
+        }
+        CHECK(ordered);
+        return told;
+    };
+    CHECK(play(400, "base:red_order_war_blue")
+              .contains("base:red_army_blue_left"));
+    CHECK_FALSE(play(400, "base:red_order_war_blue")
+                    .contains("base:red_army_green_left"));
+    CHECK(
+        play(400, "base:red_order_peace_blue").contains("base:red_blue_truce"));
+    CHECK(play(400, "base:red_order_tax").contains("base:red_levies"));
+    CHECK(play(400, "base:red_order_toil").contains("base:red_harvest_in"));
+}
+
+TEST_CASE("a ruler who orders nothing does not leave the sick untreated") {
+    runtime::Game game(ruled_realm(), 64);
+    game.load(0);
+    const ecs::ComponentId body =
+        content::find_named(game.content().components, "base:body").value();
+    ecs::Entity soldier{};
+    for (const ecs::Entity entity : game.spawned()) {
+        if (game.name(entity) == "red_0007") {
+            soldier = entity;
+        }
+    }
+    const auto health =
+        content::find_named(game.content().components[body].fields, "health")
+            .value();
+    const auto event = [&](const char *name) {
+        const auto found = std::ranges::find(game.content().events, name);
+        REQUIRE(found != game.content().events.end());
+        return static_cast<content::EventId>(found -
+                                             game.content().events.begin());
+    };
+    game.send(event("base:red_frostbite"), soldier);
+    // no question is answered
+    for (int tick = 0; tick < 24 * 60; ++tick) {
+        game.tick();
+    }
+    REQUIRE(game.world().alive(soldier));
+    CHECK(game.world().value(soldier, body, health) == 100.0f);
 }

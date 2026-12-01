@@ -51,7 +51,7 @@ class Session {
         }
         std::string answer;
         // every turn takes a line of the input, which ends
-        while (read(answer)) {
+        for (out_(">"); read(answer); out_(">")) {
             std::size_t number = 0;
             const auto [end, error] = std::from_chars(
                 answer.data(), answer.data() + answer.size(), number);

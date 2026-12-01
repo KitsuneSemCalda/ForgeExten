@@ -19,6 +19,8 @@
 -- or chores after noon. Before the age of seven they only watch; after it each
 -- lesson adds to what they know, and so does work at a post. Whoever takes a
 -- post knowing less than all of it earns and fights worse until they do.
+-- Whoever sits in a village's chair is a player's: base:seat turns the
+-- decisions of that village into questions (see player.lua).
 -- Someone who dies is succeeded only by a child, who waits for it and then
 -- takes the office the times call for: a family with a fortune makes a noble;
 -- else a village sacked in the last half minute, a soldier; else the last thing
@@ -37,12 +39,18 @@ register.component("base:person", {
     lifespan = 65, -- the age at which old age takes them
     father = 0, mother = 0, fortune = 0, noble_fortune = 60,
 })
+-- ruled is 1 for the people of the village a player rules
+local ruled = { value = "seat.ruled", at_least = "seat.one" }
+
 -- what someone knows of their craft, 1 being all of it. Only lessons from the
 -- age of `start` and work at a post add to it. A novice at a post has `proof`
 -- at 1, and is paid and armed in full on reaching it.
 register.component("base:craft", {
     level = 1, none = 0, third = 0.333, most = 0.667, full = 1,
     start = 7, pace = 0.0048, -- ten years of mornings from nothing to all
+    -- the paces a ruler may order, and the arms a soldier may be given
+    quick = 0.0096, plain = 0.0048, slow = 0.0024,
+    strong_attack = 12, strong_guard = 12,
     proof = 2, never = 2, instant = 1000000,
     full_attack = 10, full_guard = 10, green_attack = 7, green_guard = 7,
 })
@@ -138,7 +146,7 @@ local with = {
     noble = "base:pay_noble", farmer = "base:pay_farmer", soldier = "base:pay_soldier",
     merchant = "base:pay_merchant", healer = "base:pay_healer",
     attributes = "base:attributes", power = "base:power", foe = "base:foe",
-    goal = "base:goal", spots = "base:spots", craft = "base:craft",
+    goal = "base:goal", spots = "base:spots", craft = "base:craft", seat = "base:seat",
 }
 
 -- the first that holds wins, so this is the order of what matters most
@@ -165,10 +173,12 @@ end
 -- `harms` in any state of health, and `back` is the state that follows a cure.
 local offices = {}
 
-offices.noble = function(v, states)
-    -- decides what to do about a hungry village
+offices.noble = function(v, states, id)
+    -- decides what to do about a hungry village, or asks the player
     states.deciding = {
         when = {
+            -- a player's village hears of hunger through its council
+            merged(ruled, { to = "idle" }),
             { value = "purse.money", at_least = "purse.rich", to = "buying" },
             { value = "body.health", at_most = "body.wounded", to = "idle" },
         },
@@ -186,12 +196,15 @@ offices.noble = function(v, states)
         run = behavior.move { value = "purse.money", to = "purse.zero", speed = "purse.spending" },
         done = "idle",
     }
-    return { [event(v .. "_hungry")] = "deciding" }, {}, "idle"
+    local duties = { [event(v .. "_hungry")] = "deciding" }
+    realm.ruler(v, id, states, duties)
+    return duties, {}, "idle"
 end
 
 offices.farmer = function(v, states)
     states.back = { emit = event(v .. "_fields_tended"), run = pass, done = "idle" }
-    return {}, {
+    local duties = realm.farmhand(v, states)
+    return duties, {
         [event(v .. "_sacked")] = { to = "struck", store = "foe.blow" },
         [event(v .. "_frostbite")] = "wounded",
     }, "back"
@@ -227,6 +240,7 @@ offices.soldier = function(v, states, id)
             end
         end
     end
+    realm.guard(v, states, duties)
     return duties, {
         [event(v .. "_sacked")] = { to = "struck", store = "foe.blow" },
         [event(v .. "_frostbite")] = "wounded",
@@ -235,15 +249,18 @@ end
 
 offices.merchant = function(v, states)
     timed(states, "loading", "departing")
+    local duties = { [event(v .. "_surplus")] = "loading" }
+    realm.trader(v, states, duties)
     states.departing = { emit = event(v .. "_caravan_departs"), run = pass, done = "idle" }
-    return { [event(v .. "_surplus")] = "loading" },
-        { [event(v .. "_frostbite")] = "wounded" }, "idle"
+    return duties, { [event(v .. "_frostbite")] = "wounded" }, "idle"
 end
 
 offices.healer = function(v, states)
     timed(states, "treating", "curing")
     states.curing = { emit = event(v .. "_cure"), run = pass, done = "idle" }
-    return { [event(v .. "_someone_sick")] = "treating" }, {}, "idle"
+    local duties = { [event(v .. "_someone_sick")] = "treating" }
+    realm.physician(v, states, duties)
+    return duties, {}, "idle"
 end
 
 -- A copy of `source` whose state names, and the targets in it, belong to
@@ -472,7 +489,8 @@ local function life(v, office, id, habit)
     }
     states.resisted = { emit = event(id .. "_resisted"), run = pass, done = "idle" }
 
-    local cure = { [event(v .. "_cure")] = "healing" }
+    -- an order may have one trade seen to before the rest
+    local cure = { [event(v .. "_cure")] = "healing", [event(v .. "_cure_" .. office)] = "healing" }
     states.wounded = { emit = event(id .. "_wounded"), run = pass, done = "bleeding" }
     states.bleeding = {
         run = behavior.move { value = "body.health", to = "body.wounded", speed = "body.bleed" },
@@ -502,10 +520,13 @@ local function life(v, office, id, habit)
         done = back,
     }
     states.dead = { emit = event(id .. "_dies_" .. office), destroy = true }
+    if office == "noble" then
+        states.retired = { emit = event(id .. "_abdicates"), destroy = true }
+    end
 
     -- old age comes before anything else, whatever they are doing
     for name, state in pairs(states) do
-        if name ~= "dead" then
+        if name ~= "dead" and name ~= "retired" then
             local when = { { value = "person.age", at_least = "person.lifespan", to = "passing" } }
             for _, condition in ipairs(state.when or {}) do
                 when[#when + 1] = condition
@@ -562,6 +583,9 @@ local function childhood(states, v, id, family, offices_left, says)
                 on[event(id .. "_succeeds_" .. office)] = "asking_" .. memory.name .. "_" .. office
             end
             on[event(v .. "_sacked")] = "heir_war"
+            if family == "noble" then
+                on[event(v .. "_family_time")] = memory.free .. "_asking"
+            end
             if memory.name ~= "heir_war" then
                 for _, other in ipairs(memories) do
                     if other.heard and other.name ~= "heir_war" and other.name ~= memory.name then
@@ -594,6 +618,9 @@ local function childhood(states, v, id, family, offices_left, says)
         end
 
         put(memory.free, nil, {}, "está em casa")
+        if family == "noble" then
+            realm.pupil(v, id, states, says, memory.free, offices_left, memory.name)
+        end
 
         walk("lesson", craft.place, craft.to)
         -- the stage follows age first and then what is known
@@ -819,6 +846,38 @@ local function doing_in(state, e, says)
         weighing = "pesa a guerra",
         war = "declara guerra",
         buying = "compra grãos",
+        council = "preside o conselho",
+        counsel = "ouve o conselho",
+        hunger_rich = "ouve o conselho",
+        hunger_poor = "ouve o conselho",
+        surplus = "ouve o conselho",
+        infirmary = "ouve o conselho",
+        ordering_wall = "dá ordens",
+        ordering_train = "dá ordens",
+        ordering_toil = "dá ordens",
+        taxing = "recolhe o tributo",
+        retired = "se retira",
+        toiling = "trabalha no mutirão",
+        parched = "trabalha no mutirão",
+        reaped = "traz a colheita do mutirão",
+        paying = "paga o tributo",
+        walling = "reforça a muralha",
+        walling_too = "reforça a muralha",
+        drilling = "treina para o ataque",
+        drilling_too = "treina para o ataque",
+        ordered = "carrega a caravana",
+        ordered_waiting = "carrega a caravana",
+        tending_soldier = "trata primeiro a tropa",
+        tending_soldier_waiting = "trata primeiro a tropa",
+        first_soldier = "trata primeiro a tropa",
+        tending_farmer = "trata primeiro quem planta",
+        tending_farmer_waiting = "trata primeiro quem planta",
+        first_farmer = "trata primeiro quem planta",
+        tending_merchant = "trata primeiro quem negocia",
+        tending_merchant_waiting = "trata primeiro quem negocia",
+        first_merchant = "trata primeiro quem negocia",
+        treating_rest = "trata os demais",
+        treating_rest_waiting = "trata os demais",
         back = "volta aos campos",
         loading = "carrega a caravana",
         loading_waiting = "carrega a caravana",
@@ -829,6 +888,11 @@ local function doing_in(state, e, says)
     }
     if deeds[deed] then
         return deeds[deed]
+    end
+    if deed:match("^warring_") or deed:match("^peacing_") then
+        return "dá ordens"
+    elseif deed:match("^wronged_") then
+        return "ouve o conselho"
     end
     assert(deed:match("^mustering") or deed:match("^ordering"), "no words for state " .. state)
     return "reúne o exército"
@@ -903,6 +967,7 @@ local function line_of(i, family, line, column, row)
                     guard = attributes.defense + attributes.agility + 3,
                 },
                 ["base:foe"] = {},
+                ["base:seat"] = {},
                 -- the first of a line know their craft; a child knows some of
                 -- it by the years past seven
                 ["base:craft"] = {
@@ -911,6 +976,8 @@ local function line_of(i, family, line, column, row)
                     full_guard = attributes.defense + attributes.agility + 3,
                     green_attack = attributes.strength + attributes.dexterity - 3,
                     green_guard = attributes.defense + attributes.agility,
+                    strong_attack = attributes.strength + attributes.dexterity + 2,
+                    strong_guard = attributes.defense + attributes.agility + 5,
                 },
                 ["base:social"] = { rank = trade.rank },
                 ["base:purse"] = {
@@ -973,12 +1040,17 @@ local function line_of(i, family, line, column, row)
             for _, office in ipairs(parent.offices) do
                 rule(parent.name .. "_" .. office .. "_leaves_" .. name,
                     parent.name .. "_dies_" .. office, name .. "_succeeds_" .. office, name)
+                if office == "noble" then
+                    rule(parent.name .. "_abdicates_to_" .. name,
+                        parent.name .. "_abdicates", name .. "_succeeds_noble", name)
+                end
             end
         end
         parent = { name = name, code = code, female = female, offices = possible }
     end
 end
 
+realm.members = people
 for i, village in ipairs(villages) do
     for j, family in ipairs(order) do
         line_of(i, family, families[village.name][family], j, 2.4)
@@ -1004,6 +1076,8 @@ local function tell(v, offices_told, on, send)
         end
     end
 end
+
+realm.tell_office = tell
 
 for _, village in ipairs(villages) do
     local v = village.name

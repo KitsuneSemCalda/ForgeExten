@@ -231,6 +231,14 @@ void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
     }
 }
 
+// Room for the scene that starts the world and as much again for what comes,
+// so that a game of any size grows its storage only if it keeps growing.
+std::uint32_t capacity_for(const content::Content &content) {
+    const std::size_t starting = content.scenes.front().entities.size();
+    return std::max<std::uint32_t>(64,
+                                   2 * static_cast<std::uint32_t>(starting));
+}
+
 // False, with the error told, when `text` is not a whole number.
 bool read_count(std::string_view text, std::uint64_t &count) {
     const auto [end, error] =
@@ -311,7 +319,8 @@ int play_game(int argc, char **argv) {
         return wanted.empty() ? 0 : 1;
     }
     runtime::take_role(content, *role);
-    runtime::Game game(std::move(content), 64);
+    const std::uint32_t capacity = capacity_for(content);
+    runtime::Game game(std::move(content), capacity);
     game.load(0);
     runtime::play_role(
         game, game.content().roles[*role], std::cin,
@@ -354,7 +363,8 @@ int run(int argc, char **argv) {
     }
     // so that an interrupted run loses no lines when piped
     spdlog::flush_on(spdlog::level::debug);
-    runtime::Game game(std::move(content), 64);
+    const std::uint32_t capacity = capacity_for(content);
+    runtime::Game game(std::move(content), capacity);
     game.load(0);
     for (const ecs::Entity entity : game.spawned()) {
         log_state(game, entity, view(label(game, entity)));

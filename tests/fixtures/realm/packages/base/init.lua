@@ -33,7 +33,11 @@ register.component("base:host", { attack = 0 })
 -- the blow that reaches the walls, against who holds them
 register.component("base:walls", { foe = 0, guard = 14, militia = 14 })
 -- what a noble's charm has to reach for the other side to talk
-register.component("base:pact", { charm = 0, persuasive = 8 })
+register.component("base:pact", {
+    charm = 0, persuasive = 8,
+    -- which side a player rules, whose grudges then wait for an order
+    red_ruled = 0, green_ruled = 0, blue_ruled = 0, one = 1,
+})
 
 local store = { store = "base:store" }
 local clock = { clock = "base:clock" }
@@ -55,8 +59,15 @@ local pass = behavior.move { value = "clock.now", to = "clock.now", speed = "clo
 -- Adds to `states` a state that lasts one clock and then goes to `after`. It
 -- is entered through `name`, which winds the clock back.
 local function timed(states, name, after, emit, on)
-    states[name] = { emit = emit, on = on, run = rewind, done = name .. "_waiting" }
-    states[name .. "_waiting"] = { on = on, run = wait, done = after }
+    local function heard()
+        local copy = {}
+        for event_name, target in pairs(on or {}) do
+            copy[event_name] = target
+        end
+        return on and copy
+    end
+    states[name] = { emit = emit, on = heard(), run = rewind, done = name .. "_waiting" }
+    states[name .. "_waiting"] = { on = heard(), run = wait, done = after }
 end
 
 local function others(village)
@@ -259,6 +270,26 @@ for _, pair in ipairs(pairs_of_villages) do
         })
     end
     timed(states, "truce", "neutral", event(id .. "_truce"))
+    for _, side in ipairs({ { a, b }, { b, a } }) do
+        local from, to = side[1], side[2]
+        timed(states, from .. "_resenting", "neutral")
+        states[from .. "_grudge"].when =
+            { { value = "pact." .. from .. "_ruled", at_least = "pact.one",
+                to = from .. "_resenting" } }
+    end
+    -- what a player orders is done whatever the two were up to
+    for state_name, state in pairs(states) do
+        for _, side in ipairs({ { a, b }, { b, a } }) do
+            local from, to = side[1], side[2]
+            state.on = state.on or {}
+            if not state_name:match("^" .. from .. "_raids") then
+                state.on[event(from .. "_declares_war_on_" .. to)] = from .. "_raids"
+            end
+            if not state_name:match("^truce") then
+                state.on[event(from .. "_offers_peace_" .. to)] = "truce"
+            end
+        end
+    end
     register.machine(event(id .. "_relation"), {
         with = { clock = "base:clock", pact = "base:pact" }, initial = "neutral", states = states,
     })
@@ -381,8 +412,11 @@ register.entity("base:almanac", {
 -- what npcs.lua needs from here; it adds to `people`
 realm = {
     villages = villages, event = event, rule = rule, timed = timed, title = title,
-    rewind = rewind, wait = wait, pass = pass, people = {},
+    rewind = rewind, wait = wait, pass = pass, people = {}, councils = {},
 }
+-- ruled is 1 for whoever a player rules
+register.component("base:seat", { ruled = 0, one = 1 })
+include("player.lua")
 
 local entities = {}
 local function place(name)
@@ -439,6 +473,9 @@ end
 
 include("npcs.lua")
 for _, name in ipairs(realm.people) do
+    place(name)
+end
+for _, name in ipairs(realm.councils) do
     place(name)
 end
 register.scene("base:realm", { entities = entities })
@@ -511,6 +548,9 @@ for _, pair in ipairs(pairs_of_villages) do
         doing(state, text)
         doing(state .. "_waiting", text)
     end
+    for _, side in ipairs({ a, b }) do
+        lasting(side .. "_resenting", title(side) .. " guarda rancor em silêncio.")
+    end
     doing("neutral", both .. " se observam.")
     doing("wary", both .. " desconfiam uma da outra.")
     lasting("truce", both .. " respeitam a trégua.")
@@ -574,3 +614,5 @@ end
 for state, text in pairs(sky) do
     register.activity("base:daylight", state, text)
 end
+
+include("roles.lua")

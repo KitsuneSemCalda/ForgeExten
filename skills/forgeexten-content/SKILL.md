@@ -183,6 +183,7 @@ To give each character values of its own, register one type per character (`demo
 - `choices` is a list of `{ on, text, options }`. When an entity emits `on`, time stops and the player is asked `text`, with 1 to 9 `options` of `{ text, send }`. The chosen `send` goes to every entity, as a scene event without target does, so give it a name only the asker listens to. Texts take `{field}`s of the entity that asked, as messages do.
 - A state that asks must wait: no `run` or `done` that leaves it, and an `on` for each option's `send`.
 - Options have no conditions: emit a different event for each situation, each with its own choice.
+- Nothing the world needs to keep working may wait for an answer: questions can be months apart, and a player may answer nothing useful. Let the entity do its usual thing and make the order change it.
 - The same event asks once a tick, however many entities emit it.
 - The boot fails when no state emits a `news` or `on` event, or nothing hears a `send`.
 - A world that asks nothing for a calendar year (an hour of running without a calendar) stops to let the player leave.

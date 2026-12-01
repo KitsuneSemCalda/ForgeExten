@@ -98,6 +98,7 @@ TEST_CASE("the player is asked, and the answer is sent back") {
     CHECK(given.told("What of your 7 coins?"));
     CHECK(given.told("1) Give them"));
     CHECK(given.told("2) Keep all 7"));
+    CHECK(given.told(">")); // waiting for an answer
     CHECK(given.told("Ana gives."));
 
     const Played kept = play(lord, "2\n");
