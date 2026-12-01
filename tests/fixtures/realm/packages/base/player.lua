@@ -76,6 +76,37 @@ local function matter(name, v, on, told, days)
     realm.councils[#realm.councils + 1] = name
 end
 
+-- Whether a played village is going hungry: told once when it starts and once
+-- when the granary is full again, then repeated quietly every few days for
+-- whoever was too ill to hear it.
+local function larder(name, v)
+    local function spell(states, now, told, again, other_event, other)
+        local on = { [event(other_event)] = other }
+        states[now] = { emit = event(told), run = rewind, done = now .. "_waiting", on = on }
+        states[now .. "_waiting"] = { run = waiting, done = now .. "_again", on = on }
+        states[now .. "_again"] = { emit = event(again), run = rewind, done = now .. "_waiting", on = on }
+    end
+    local states = {
+        off = { when = { { value = "seat.ruled", at_least = "seat.one", to = "calm" } } },
+        calm = { on = { [event(v .. "_hungry")] = "starving" } },
+    }
+    spell(states, "starving", v .. "_starving", v .. "_still_starving", v .. "_surplus", "fed")
+    spell(states, "fed", v .. "_fed", v .. "_still_fed", v .. "_hungry", "starving")
+    register.machine(event(name .. "_machine"), {
+        with = { council = "base:council", seat = "base:seat" },
+        initial = "off",
+        states = states,
+    })
+    register.entity(event(name), {
+        components = {
+            ["base:council"] = { rate = 0.5 }, ["base:seat"] = {}, -- five days
+            ["engine:position"] = { x = 0, z = -1.5 },
+        },
+        machine = event(name .. "_machine"),
+    })
+    realm.councils[#realm.councils + 1] = name
+end
+
 -- The hooks the offices call while their states are built.
 
 -- noble: the questions, and what each order sets in motion
@@ -190,6 +221,23 @@ function realm.guard(v, states, duties)
     end
     arm("walling", "craft.full_attack", "craft.strong_guard")
     arm("drilling", "craft.strong_attack", "craft.full_guard")
+    -- the hungry fight worse until the granary is full again
+    arm("weakening", "craft.green_attack", "craft.green_guard")
+    arm("recovering", "craft.full_attack", "craft.full_guard")
+    -- a posture that was ordered holds through hunger, until another is
+    states.weakening.when = {
+        { value = "power.guard", at_least = "craft.strong_guard", to = "idle" },
+        { value = "power.attack", at_least = "craft.strong_attack", to = "idle" },
+    }
+    -- nothing to recover: already strong, or still a novice
+    states.recovering.when = {
+        { value = "power.guard", at_least = "craft.full_guard", to = "idle" },
+        { value = "craft.proof", at_most = "craft.full", to = "idle" },
+    }
+    duties[event(v .. "_starving")] = "weakening"
+    duties[event(v .. "_fed")] = "recovering"
+    duties[event(v .. "_still_starving")] = "weakening"
+    duties[event(v .. "_still_fed")] = "recovering"
     duties[event(v .. "_calls_wall")] = "walling"
     duties[event(v .. "_calls_train")] = "drilling"
 end
@@ -263,6 +311,7 @@ for _, village in ipairs(villages) do
     for _, w in ipairs(others(v)) do
         matter(v .. "_grudge_matter_" .. w, v, v .. "_looted_by_" .. w, v .. "_wronged_by_" .. w, 90)
     end
+    larder(v .. "_larder", v)
     matter(v .. "_surplus_matter", v, v .. "_surplus", v .. "_counsel_surplus", 120)
     matter(v .. "_hunger_matter", v, v .. "_hungry", v .. "_counsel_hunger", 90)
     matter(v .. "_sick_matter", v, v .. "_someone_sick", v .. "_counsel_sick", 120)

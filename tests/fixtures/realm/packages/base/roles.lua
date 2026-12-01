@@ -34,6 +34,17 @@ for _, village in ipairs(villages) do
     local granary = v .. "_granary"
 
     -- the councils hear what happens and bring it to the chair
+    for _, name in ipairs({ "_hungry", "_surplus" }) do
+        rule(v .. "_larder" .. name, v .. name, v .. name, v .. "_larder")
+    end
+    tell(v, { "soldier" }, v .. "_starving", v .. "_starving")
+    tell(v, { "soldier" }, v .. "_fed", v .. "_fed")
+    for _, name in ipairs({ "_still_starving", "_still_fed" }) do
+        tell(v, { "soldier" }, v .. name, v .. name)
+        say(v .. name, "")
+    end
+    say(v .. "_starving", "A fome enfraquece a tropa da " .. here .. ".")
+    say(v .. "_fed", "A tropa da " .. here .. " recupera as forças.")
     rule(v .. "_matter_of_surplus", v .. "_surplus", v .. "_surplus", v .. "_surplus_matter")
     rule(v .. "_matter_of_hunger", v .. "_hungry", v .. "_hungry", v .. "_hunger_matter")
     rule(v .. "_matter_of_sick", v .. "_someone_sick", v .. "_someone_sick", v .. "_sick_matter")
@@ -97,14 +108,14 @@ for _, village in ipairs(villages) do
     end
 
     for _, name in ipairs({ "_council", "_family_council", "_surplus_matter", "_hunger_matter",
-        "_sick_matter" }) do
+        "_sick_matter", "_larder" }) do
         chair(v .. name)
     end
     for _, w in ipairs(others(v)) do
         chair(v .. "_grudge_matter_" .. w)
     end
     for _, name in ipairs({ "_surplus", "_hungry", "_buys_grain", "_calls_wall", "_calls_train",
-        "_calls_toil", "_levies", "_harvest_in", "_cure" }) do
+        "_calls_toil", "_levies", "_harvest_in", "_cure", "_starving", "_fed" }) do
         told(v .. name)
     end
     local war, peace = {}, {}
@@ -146,8 +157,8 @@ for _, village in ipairs(villages) do
     local tax = option("Cobrar tributo (enche a bolsa, esvazia a dos outros)", v .. "_order_tax")
     ask(v .. "_asks_council", "Conselho. A bolsa tem {money} moedas. O que ordena?", {
         war[1], war[2], peace[1], peace[2],
-        option("Reforçar a muralha", v .. "_order_wall"),
-        option("Treinar para o ataque", v .. "_order_train"),
+        option("Reforçar a muralha (a fome não a abala)", v .. "_order_wall"),
+        option("Treinar para o ataque (a fome não o abala)", v .. "_order_train"),
         option("Mutirão nos campos (mais comida, gente exausta)", v .. "_order_toil"),
         tax, nothing,
     })

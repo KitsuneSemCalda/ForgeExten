@@ -775,3 +775,36 @@ TEST_CASE("a ruler who orders nothing does not leave the sick untreated") {
     REQUIRE(game.world().alive(soldier));
     CHECK(game.world().value(soldier, body, health) == 100.0f);
 }
+
+TEST_CASE("hunger weakens the soldiers of a ruled village until it is fed") {
+    runtime::Game game(ruled_realm(), 64);
+    game.load(0);
+    const ecs::ComponentId power =
+        content::find_named(game.content().components, "base:power").value();
+    ecs::Entity soldier{};
+    ecs::Entity granary{};
+    for (const ecs::Entity entity : game.spawned()) {
+        if (game.name(entity) == "red_0007") {
+            soldier = entity;
+        } else if (game.name(entity) == "red_granary") {
+            granary = entity;
+        }
+    }
+    const auto guard =
+        content::find_named(game.content().components[power].fields, "guard")
+            .value();
+    const float strong = game.world().value(soldier, power, guard);
+    // ticks until the guard is `wanted`, which may wait for a wound to heal
+    const auto guard_becomes = [&](float wanted) {
+        for (int tick = 0; tick < 24 * 90; ++tick) {
+            game.tick();
+            if (game.world().value(soldier, power, guard) == wanted) {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(game.world().alive(granary));
+    CHECK(guard_becomes(strong - 3));
+    CHECK(guard_becomes(strong));
+}
