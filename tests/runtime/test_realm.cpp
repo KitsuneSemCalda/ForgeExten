@@ -120,6 +120,9 @@ struct Realm {
         }
     }
 
+    // from the start to `hour` of `day`, both as the log tells them
+    void until(int day, int hour) { run((day - 1) * 24 + hour + 1); }
+
     bool alive(const char *person) {
         return game.world().has(people.at(person), component("base:person"));
     }
@@ -472,4 +475,112 @@ TEST_CASE("an office passes to a child, and without one it stays empty") {
     REQUIRE(realm.alive("red_0005"));
     CHECK_FALSE(realm.state("red_0005").starts_with("heir"));
     CHECK(realm.state("red_0006").starts_with("heir")); // the grandchild waits
+}
+
+TEST_CASE("the sun marks the hours of the day and a fair every seventh day") {
+    Realm realm;
+    const std::map<int, std::string> usual = {
+        {4, "base:first_light"}, {6, "base:dawn"},       {7, "base:work_time"},
+        {12, "base:noon"},       {13, "base:afternoon"}, {18, "base:dusk"},
+        {20, "base:evening"},    {22, "base:bedtime"}};
+    std::set<std::string> marks{"base:fair_time"};
+    for (const auto &[hour, name] : usual) {
+        marks.insert(name);
+    }
+    for (int tick = 0; tick < 24 * 30; ++tick) {
+        realm.game.tick();
+        const int hour = tick % 24;
+        const bool fair = tick / 24 % 7 == 6;
+        std::string expected;
+        if (const auto found = usual.find(hour); found != usual.end()) {
+            expected = fair && (hour == 7 || hour == 13) ? "base:fair_time"
+                                                         : found->second;
+        }
+        std::string told;
+        for (const runtime::EmittedEvent &event : realm.game.emitted()) {
+            const std::string &name = realm.game.content().events[event.event];
+            if (marks.contains(name)) {
+                told += name;
+            }
+        }
+        CAPTURE(tick);
+        REQUIRE(told == expected);
+    }
+}
+
+TEST_CASE("someone free goes through the day, from place to place") {
+    // a farmer, in the quiet first week
+    const char *farmer = "red_0004";
+    const auto at = [&](int day, int hour) {
+        Realm realm;
+        const float home = realm.value(farmer, "engine:position", "z");
+        // thirst would interrupt whatever hour it fell in
+        realm.value(farmer, "base:needs", "thirst_rate") = 0.0f;
+        realm.until(day, hour);
+        return std::pair{std::string(realm.state(farmer)),
+                         realm.value(farmer, "engine:position", "z") - home};
+    };
+    CHECK(at(2, 2).first == "farmer_sleeping");
+    CHECK(at(2, 6).first == "farmer_breakfast");
+    const auto [working, field] = at(2, 10);
+    CHECK(working == "farmer_work");
+    CHECK(field > 1.0f);
+    CHECK(at(2, 12).first == "farmer_lunch");
+    CHECK(at(2, 15).first == "farmer_second");
+    CHECK(at(2, 19).first == "farmer_dinner");
+    const auto [asleep, home] = at(2, 23);
+    CHECK(asleep == "farmer_sleeping");
+    CHECK(home == doctest::Approx(0.0f));
+    CHECK(at(7, 10).first == "farmer_fair");
+}
+
+TEST_CASE("thirst waits for the meal to be over") {
+    Realm realm;
+    const char *farmer = "red_0004";
+    realm.value(farmer, "base:needs", "thirst_rate") = 0.0f;
+    realm.until(2, 18); // on the way home
+    realm.value(farmer, "base:needs", "thirst") = 90.0f;
+    realm.value(farmer, "base:needs", "hunger") = 50.0f;
+    realm.run(1);
+    CHECK(realm.state(farmer) == "farmer_dinner");
+    realm.run(1);
+    CHECK(realm.state(farmer) != "farmer_dinner");
+    // eaten, but for what an hour brings back
+    CHECK(realm.value(farmer, "base:needs", "hunger") < 5.0f);
+    realm.run(3); // seen to on the way to the next thing
+    CHECK(realm.value(farmer, "base:needs", "thirst") < 10.0f);
+}
+
+TEST_CASE("each person has a habit that is theirs alone") {
+    Realm realm;
+    std::set<std::string> habits;
+    std::vector<runtime::Doing> doing;
+    // thirst would interrupt a habit as it begins
+    for (const auto &[id, entity] : realm.people) {
+        realm.value(id.c_str(), "base:needs", "thirst_rate") = 0.0f;
+    }
+    for (int tick = 0; tick < 48; ++tick) {
+        realm.game.tick();
+        doing.reserve(realm.game.world().capacity());
+        realm.game.doing(doing);
+        for (const runtime::Doing &one : doing) {
+            const auto state = realm.game.state(one.entity);
+            // "<office>_habit", not the walk there nor a drink during it
+            if (state && state->ends_with("_habit") &&
+                std::ranges::count(*state, '_') == 1) {
+                fmt::memory_buffer line;
+                realm.game.describe(one, line);
+                habits.insert(fmt::to_string(line));
+            }
+        }
+    }
+    // every holder of an office, each saying something no one else says
+    std::set<std::string> deeds;
+    for (const std::string &line : habits) {
+        const std::size_t name = line.find(' ');
+        const std::size_t surname = line.find(' ', name + 1);
+        deeds.insert(line.substr(surname));
+    }
+    CHECK(deeds.size() == habits.size());
+    CHECK(habits.size() == 21); // 31 people, of whom 10 are still heirs
 }

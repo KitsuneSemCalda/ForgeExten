@@ -315,25 +315,59 @@ register.machine("base:years", {
         ending = { emit = "base:first_snow", run = rewind, done = "autumn" },
     },
 })
--- the sun: dawn at 6h, dusk at 18h, each half a state that rewinds (one hour)
--- and then waits eleven
-register.component("base:day", { now = 0, zero = 0, full = 1, first = 9, rate = 5.5, at_once = 1000000 })
-local rewind_day = behavior.move { value = "day.now", to = "day.zero", speed = "day.at_once" }
-local half_day = behavior.move { value = "day.now", to = "day.full", speed = "day.rate" }
-register.machine("base:daylight", {
-    with = { day = "base:day" },
-    initial = "before_dawn",
-    states = {
-        before_dawn = {
-            run = behavior.move { value = "day.now", to = "day.full", speed = "day.first" },
-            done = "dawn",
-        },
-        dawn = { emit = "base:dawn", run = rewind_day, done = "day" },
-        day = { run = half_day, done = "dusk" },
-        dusk = { emit = "base:dusk", run = rewind_day, done = "night" },
-        night = { run = half_day, done = "dawn" },
-    },
+-- the sun marks the hours that people live by, a week at a time, and on the
+-- seventh day calls them to the fair instead of to work. A mark takes an hour;
+-- what is left until the next one is waited with the rate for that many hours,
+-- a little fast so that rounding never adds an hour.
+register.component("base:day", {
+    now = 0, zero = 0, full = 1, at_once = 1000000,
+    one = 120, four = 17.1, five = 13.3, six = 10.9,
 })
+local rewind_day = behavior.move { value = "day.now", to = "day.zero", speed = "day.at_once" }
+local function waiting(rate)
+    return behavior.move { value = "day.now", to = "day.full", speed = "day." .. rate }
+end
+local next_tick = behavior.move { value = "day.now", to = "day.now", speed = "day.one" }
+local waits = { [1] = "one", [4] = "four", [5] = "five", [6] = "six" }
+local hours = {
+    { 4, "first_light" }, { 6, "dawn" }, { 7, "work_time" }, { 12, "noon" },
+    { 13, "afternoon" }, { 18, "dusk" }, { 20, "evening" }, { 22, "bedtime" },
+}
+local light = {
+    first_light = "É madrugada.", dawn = "O sol está no céu.",
+    work_time = "O sol está no céu.", noon = "O sol está no céu.",
+    afternoon = "O sol está no céu.", dusk = "É noite.", evening = "É noite.",
+    bedtime = "É noite.",
+}
+local week = 7
+local sun = { before = { run = waiting("five"), done = "day1_first_light" } }
+local sky = { before = "É madrugada." }
+for day = 1, week do
+    for i, mark in ipairs(hours) do
+        local hour, name = mark[1], mark[2]
+        local following = hours[i % #hours + 1]
+        local gap = (following[1] - hour) % 24
+        local state = "day" .. day .. "_" .. name
+        local after = "day" .. (i < #hours and day or day % week + 1) .. "_" .. following[2]
+        local fair = day == week and (name == "work_time" or name == "afternoon")
+        local emit = event(fair and "fair_time" or name)
+        if gap == 1 then
+            sun[state] = { emit = emit, run = next_tick, done = after }
+        else
+            sun[state] = { emit = emit, run = rewind_day, done = state .. "_wait" }
+            sun[state .. "_wait"] = { run = waiting(waits[gap - 1]), done = after }
+        end
+        local text = light[name]
+        if day == week and text == "O sol está no céu." then
+            text = "É dia de feira."
+        end
+        sky[state] = text
+        if gap > 1 then
+            sky[state .. "_wait"] = text
+        end
+    end
+end
+register.machine("base:daylight", { with = { day = "base:day" }, initial = "before", states = sun })
 register.entity("base:sun", {
     components = { ["base:day"] = {}, ["engine:position"] = at(0, -1.5) },
     machine = "base:daylight",
@@ -530,7 +564,13 @@ end
 tell("first_snow", "O tempo vira.")
 tell("blizzard", "Uma tempestade castiga o reino.")
 tell("dawn", "Amanhece.")
+tell("noon", "Meio-dia.")
 tell("dusk", "Anoitece.")
-register.activity("base:daylight", "before_dawn", "É madrugada.")
-register.activity("base:daylight", "day", "O sol está no céu.")
-register.activity("base:daylight", "night", "É noite.")
+tell("fair_time", "Os sinos chamam para a feira.")
+-- the other hours say nothing of their own
+for _, name in ipairs({ "first_light", "work_time", "afternoon", "evening", "bedtime" }) do
+    tell(name, "")
+end
+for state, text in pairs(sky) do
+    register.activity("base:daylight", state, text)
+end

@@ -1,5 +1,13 @@
 -- The people of the villages. Everyone has a code and a sheet of their own, an
--- office and a state of body and purse, and decides by them:
+-- office and a state of body and purse. Whoever holds an office lives by the
+-- hours the sun marks:
+--   breakfast at 6h, the office's task from 7h, lunch at noon, a second task
+--   from 13h, home for supper at dusk, a while by the fire at 20h and bed at 22h;
+--   on the seventh day both tasks give way to the fair;
+--   each person walks to where the task is, and has a habit of their own, before
+--   dawn or in the evening.
+-- A call interrupts the day, which is taken up again at the next hour. Body and
+-- purse come before the day:
 --   thirst and hunger interrupt whatever they are doing, and an empty purse
 --   sends them to work before they can eat;
 --   the noble answers a hungry village by buying grain, or by going to war when
@@ -31,9 +39,9 @@ register.component("base:body", {
 })
 register.component("base:needs", {
     hunger = 0, thirst = 0, zero = 0, max = 100,
-    -- 60 is reached in a day; at table it goes in an hour or two
+    -- 60 is reached in a day; a meal or a drink clears it within the hour
     hunger_rate = 150, thirst_rate = 150, hungry = 60, thirsty = 60,
-    eating = 3600, drinking = 3600,
+    eating = 6000, drinking = 6000,
 })
 register.component("base:purse", {
     money = 40, zero = 0, max = 100, wage = 20, upkeep = 2, spending = 40,
@@ -75,6 +83,14 @@ register.component("base:power", { attack = 10, guard = 10, militia = 14 })
 -- the blow of whoever sacked the village
 register.component("base:foe", { blow = 0 })
 
+-- where each person goes, as places along their own street; only z differs
+register.component("base:spots", {
+    home = 0, wall = 0, market = 0, tavern = 0, field = 0, instant = 1000000,
+})
+local places = { home = 0, wall = -1.5, market = -0.8, tavern = 0.8, field = 1.8 }
+-- meters a second: 4 a tick, so any place is reached within an hour
+local walking = 240
+
 register.system("base:grow_older", {
     with = { person = "base:person" },
     run = behavior.move { value = "person.age", to = "person.oldest", speed = "person.ageing" },
@@ -99,6 +115,7 @@ local with = {
     noble = "base:pay_noble", farmer = "base:pay_farmer", soldier = "base:pay_soldier",
     merchant = "base:pay_merchant", healer = "base:pay_healer",
     attributes = "base:attributes", power = "base:power", foe = "base:foe",
+    goal = "base:goal", spots = "base:spots",
 }
 
 -- the first that holds wins, so this is the order of what matters most
@@ -237,60 +254,174 @@ local function adopt(states, office, source)
     end
 end
 
--- The life of `id`, someone of `office` in village `v`, and the state that
--- follows a cure.
-local function life(v, office, id)
-    local states = {}
+local going = {
+    home = "volta para casa", wall = "sobe à muralha", market = "vai ao mercado",
+    tavern = "vai à taverna", field = "sai para o campo",
+}
+-- the task of each office from 7h, from 13h and on the day of the fair
+local routines = {
+    noble = {
+        work = { "home", "ouve as petições no salão" },
+        second = { "market", "percorre a vila" },
+        fair = "preside a feira",
+    },
+    farmer = {
+        work = { "field", "ara a terra" },
+        second = { "field", "colhe e limpa os canteiros" },
+        fair = "vende a colheita na feira",
+    },
+    soldier = {
+        work = { "wall", "faz a ronda na muralha" },
+        second = { "wall", "treina com a lança" },
+        fair = "mantém a ordem na feira",
+    },
+    merchant = {
+        work = { "market", "abre a banca no mercado" },
+        second = { "market", "negocia e faz as contas" },
+        fair = "apregoa suas mercadorias na feira",
+    },
+    healer = {
+        work = { "field", "colhe ervas no mato" },
+        second = { "home", "prepara unguentos" },
+        fair = "vende unguentos na feira",
+    },
+}
+
+-- The life of `id`, someone of `office` in village `v` with a habit of their
+-- own, the state that follows a cure and what each state of the day says.
+local function life(v, office, id, habit)
+    local states, says = {}, {}
     local duties, harms, back = offices[office](v, states, id)
     -- asked by a child whether the office would be left empty
     local who = event(v .. "_who_is_" .. office)
 
+    local has = event(v .. "_has_" .. office)
+    -- what is heard while taken up with something: a question is answered and
+    -- then it goes on
+    local function answer_of(name)
+        return name == "idle" and "answering" or "answering_" .. name
+    end
+    local function hearing(name, heard)
+        return merged(duties, harms, heard, { [who] = answer_of(name) })
+    end
+    local function answering(name, resume, heard)
+        local state = answer_of(name)
+        states[state] = { emit = has, run = pass, done = resume, on = merged(harms, heard) }
+        says[state] = "responde pelo posto"
+    end
+
+    -- the hour the sun marks, and what is begun then
+    local early = habit.time == "early"
+    -- one kept at home needs no walk: they are there at that hour
+    local begin_habit = habit.place == "home" and "habit" or "to_habit"
+    local day = {
+        [event("dawn")] = "breakfast",
+        [event("work_time")] = "to_work",
+        [event("noon")] = "lunch",
+        [event("afternoon")] = "to_second",
+        [event("dusk")] = "to_dinner",
+        [event("evening")] = early and "hearth" or begin_habit,
+        [event("bedtime")] = "to_bed",
+        [event("fair_time")] = "to_fair",
+    }
+    if early then
+        day[event("first_light")] = begin_habit
+    end
+
+    -- the post is taken up by whoever is at it
+    local at_post
+    if office == "soldier" then
+        at_post = { name = event(v .. "_guard_up"), carry = "power.guard" }
+    elseif office == "farmer" then
+        at_post = event(v .. "_fields_tended")
+    end
+
+    local drink = behavior.move { value = "needs.thirst", to = "needs.zero", speed = "needs.drinking" }
+    local feed = behavior.move { value = "needs.hunger", to = "needs.zero", speed = "needs.eating" }
+    local thirsty = { value = "needs.thirst", at_least = "needs.thirsty" }
+
+    -- A meal: an hour at table, which nothing of the body cuts short.
+    local function meal(name, text)
+        states[name], says[name] = { run = feed, on = hearing(name, day) }, text
+        answering(name, name, day)
+    end
+    -- A part of the day: `state` until another hour. Thirst is seen to without
+    -- leaving it, and `short` of money sends them to earn some.
+    local function part(name, text, state, short)
+        state.when = { merged(thirsty, { to = "drinking_" .. name }) }
+        if short then
+            for _, urge in ipairs(urges()) do
+                if urge.to == "working" then
+                    state.when[#state.when + 1] = urge
+                end
+            end
+        end
+        state.on = hearing(name, day)
+        states[name], says[name] = state, text
+        answering(name, name, day)
+        states["drinking_" .. name] = { run = drink, done = name, on = hearing(name, day) }
+        says["drinking_" .. name] = "bebe (sede {thirst})"
+    end
+    -- the walk to `place`, an hour, before `name`
+    local function walk(name, place, text)
+        local to = "to_" .. name
+        states[to] = {
+            run = behavior.move { value = "goal.z", to = "spots." .. place, speed = "spots.instant" },
+            done = name,
+            on = hearing(to, day),
+        }
+        says[to] = text or going[place]
+        answering(to, to, day)
+    end
+
+    local routine = routines[office]
+    for _, name in ipairs({ "work", "second" }) do
+        local place, text = routine[name][1], routine[name][2]
+        walk(name, place, office == "noble" and place == "home" and "vai ao salão" or nil)
+        part(name, text, { emit = at_post }, true)
+    end
+    walk("fair", "market", "vai para a feira")
+    part("fair", routine.fair, { emit = at_post })
+    if begin_habit == "to_habit" then
+        walk("habit", habit.place)
+    end
+    part("habit", habit.text, {})
+    meal("breakfast", "toma o café")
+    meal("lunch", "almoça")
+    walk("dinner", "home")
+    meal("dinner", "janta")
+    part("hearth", "descansa junto ao fogo", {})
+
     -- night is for sleeping, though a call or a question still wakes
-    local dusk = { [event("dusk")] = "sleeping" }
-    states.idle = { when = urges(), on = merged(duties, harms, dusk, { [who] = "answering" }) }
+    local wake = { [event("dawn")] = "breakfast", [event("first_light")] = day[event("first_light")] }
+    walk("bed", "home", "se recolhe")
+    states.to_bed.done = "sleeping"
+    states.sleeping = { on = hearing("asleep", wake) }
+    answering("asleep", "sleeping", wake)
+
+    -- free between hours: after a call, a cure or at the start
+    states.idle = { when = urges(), on = hearing("idle", day), emit = at_post }
+    answering("idle", "idle", day)
+    -- earning takes the place of both tasks until the purse is full enough
+    local earning = merged(day, {
+        [event("work_time")] = "working", [event("afternoon")] = "working",
+    })
     states.working = {
         when = {
-            { value = "needs.thirst", at_least = "needs.thirsty", to = "drinking_at_work" },
+            merged(thirsty, { to = "drinking_at_work" }),
             { value = "purse.money", at_least = "purse.enough", to = "idle" },
         },
         run = behavior.move { value = "purse.money", to = "purse.max", speed = "purse.wage" },
         done = "idle",
-        on = merged(duties, harms, dusk, { [who] = "answering_at_work" }),
+        on = hearing("at_work", earning),
     }
-    local has = event(v .. "_has_" .. office)
-    states.answering = { emit = has, run = pass, done = "idle", on = harms }
-    states.answering_at_work = { emit = has, run = pass, done = "working", on = harms }
-    -- whoever is well takes up the post again, even if another one fell
-    if office == "soldier" then
-        states.idle.emit = { name = event(v .. "_guard_up"), carry = "power.guard" }
-    elseif office == "farmer" then
-        states.idle.emit = event(v .. "_fields_tended")
-    end
-    -- a meal or a drink does not make anyone deaf: duties are heard and the
-    -- child's question is answered
-    local function at_table(answer)
-        return merged(duties, harms, dusk, { [who] = answer })
-    end
-    states.eating = {
-        run = behavior.move { value = "needs.hunger", to = "needs.zero", speed = "needs.eating" },
-        done = "idle",
-        on = at_table("answering"),
-    }
-    states.drinking = {
-        run = behavior.move { value = "needs.thirst", to = "needs.zero", speed = "needs.drinking" },
-        done = "idle",
-        on = at_table("answering"),
-    }
-
-    states.sleeping = {
-        on = merged(duties, harms, { [who] = "answering_asleep", [event("dawn")] = "idle" }),
-    }
-    states.answering_asleep = { emit = has, run = pass, done = "sleeping", on = harms }
-
+    answering("at_work", "working", earning)
     -- a drink does not end the shift
-    states.drinking_at_work = {
-        run = states.drinking.run, done = "working", on = at_table("answering_at_work"),
-    }
+    states.drinking_at_work = { run = drink, done = "working", on = hearing("at_work", earning) }
+
+    -- a meal or a drink that body asks for, out of its hour
+    states.eating = { run = feed, done = "idle", on = hearing("idle", day) }
+    states.drinking = { run = drink, done = "idle", on = hearing("idle", day) }
 
     -- the blow of a sacking wounds only if it gets past the guard
     states.struck = {
@@ -345,7 +476,7 @@ local function life(v, office, id)
     end
     -- the post is left as when someone bleeds
     states.passing = { run = pass, done = "dead", emit = states.bleeding.emit }
-    return states, back
+    return states, back, says
 end
 
 -- What a child remembers of the village while waiting, and the office it leads
@@ -427,47 +558,55 @@ local function inheritance(states, v, id, offices_left, possible, starts)
     end
 end
 
+-- A habit, kept before dawn or in the evening, at a place.
+local function early(place, text)
+    return { time = "early", place = place, text = text }
+end
+local function evening(place, text)
+    return { time = "evening", place = place, text = text }
+end
+
 -- Who lives in each village, by office. Each may have a child, and the child
 -- one of their own. fortune is what the family has behind it.
 local families = {
     red = {
         noble = { surname = "Albuquerque", fortune = 80,
-            { "Amélia", true, 52 }, { "Duarte", false, 24 }, { "Leonor", true, 4 } },
+            { "Amélia", true, 52, evening("home", "borda um estandarte à luz de vela") }, { "Duarte", false, 24, early("field", "cavalga antes do sol") }, { "Leonor", true, 4, evening("home", "pede histórias antigas") } },
         farmer = { surname = "Moleiro", fortune = 20,
-            { "Bento", false, 47 }, { "Rui", false, 22 }, { "Inês", true, 3 } },
-        soldier = { surname = "Brandão", fortune = 10, { "Vasco", false, 33 } },
-        merchant = { surname = "Seixas", fortune = 40, { "Brites", true, 38 } },
-        healer = { surname = "Arruda", fortune = 30, { "Catarina", true, 55 } },
+            { "Bento", false, 47, evening("tavern", "joga dados na taverna") }, { "Rui", false, 22, early("field", "pesca no ribeirão") }, { "Inês", true, 3, early("home", "dá milho às galinhas") } },
+        soldier = { surname = "Brandão", fortune = 10, { "Vasco", false, 33, evening("tavern", "conta façanhas na taverna") } },
+        merchant = { surname = "Seixas", fortune = 40, { "Brites", true, 38, early("market", "confere os pesos da balança") } },
+        healer = { surname = "Arruda", fortune = 30, { "Catarina", true, 55, evening("field", "observa as estrelas") } },
     },
     green = {
-        noble = { surname = "Sampaio", fortune = 90, { "Afonso", false, 44 } },
+        noble = { surname = "Sampaio", fortune = 90, { "Afonso", false, 44, evening("tavern", "paga uma rodada aos vizinhos") } },
         farmer = { surname = "Pereira", fortune = 10,
-            { "Clara", true, 41 }, { "Tomé", false, 19 }, { "Rosa", true, 2 } },
+            { "Clara", true, 41, early("home", "assa pão para a rua") }, { "Tomé", false, 19, evening("tavern", "toca flauta na taverna") }, { "Rosa", true, 2, evening("home", "brinca com o gato") } },
         soldier = { surname = "Ferreira", fortune = 70,
-            { "Gaspar", false, 39 }, { "Beatriz", true, 17 } },
-        merchant = { surname = "Lacerda", fortune = 50, { "Simão", false, 36 } },
-        healer = { surname = "Nogueira", fortune = 20, { "Violante", true, 48 } },
+            { "Gaspar", false, 39, early("wall", "afia a espada") }, { "Beatriz", true, 17, early("field", "treina arco e flecha") } },
+        merchant = { surname = "Lacerda", fortune = 50, { "Simão", false, 36, evening("market", "conta as moedas") } },
+        healer = { surname = "Nogueira", fortune = 20, { "Violante", true, 48, early("home", "rega a horta de ervas") } },
     },
     blue = {
         noble = { surname = "Vasconcelos", fortune = 40,
-            { "Henrique", false, 58 }, { "Isabel", true, 25 } },
-        farmer = { surname = "Tavares", fortune = 10, { "Mateus", false, 31 } },
-        soldier = { surname = "Queiroz", fortune = 20, { "Filipa", true, 29 } },
+            { "Henrique", false, 58, early("home", "reza na capela de casa") }, { "Isabel", true, 25, evening("field", "passeia pelo pomar") } },
+        farmer = { surname = "Tavares", fortune = 10, { "Mateus", false, 31, evening("home", "talha colheres de madeira") } },
+        soldier = { surname = "Queiroz", fortune = 20, { "Filipa", true, 29, evening("wall", "vigia o horizonte") } },
         merchant = { surname = "Carvalho", fortune = 30,
-            { "Joana", true, 43 }, { "Lucas", false, 21 }, { "Marta", true, 5 } },
-        healer = { surname = "Pimentel", fortune = 30, { "Álvaro", false, 61 } },
+            { "Joana", true, 43, early("market", "varre a porta da loja") }, { "Lucas", false, 21, evening("tavern", "canta na taverna") }, { "Marta", true, 5, early("field", "apanha flores") } },
+        healer = { surname = "Pimentel", fortune = 30, { "Álvaro", false, 61, evening("home", "anota remédios num caderno") } },
     },
 }
 
 -- a second farmer and soldier in each village, without children: while they
 -- live, the children of others are free to choose
 local reserves = {
-    red = { farmer = { surname = "Fontes", { "Dinis", false, 27 } },
-        soldier = { surname = "Rocha", { "Aldara", true, 24 } } },
-    green = { farmer = { surname = "Campos", { "Nuno", false, 34 } },
-        soldier = { surname = "Pires", { "Mécia", true, 30 } } },
-    blue = { farmer = { surname = "Serrano", { "Urraca", true, 45 } },
-        soldier = { surname = "Matos", { "Egas", false, 28 } } },
+    red = { farmer = { surname = "Fontes", { "Dinis", false, 27, early("field", "leva as cabras ao pasto") } },
+        soldier = { surname = "Rocha", { "Aldara", true, 24, evening("tavern", "vence braços de ferro na taverna") } } },
+    green = { farmer = { surname = "Campos", { "Nuno", false, 34, evening("home", "conserta redes e cordas") } },
+        soldier = { surname = "Pires", { "Mécia", true, 30, early("wall", "corre a volta das muralhas") } } },
+    blue = { farmer = { surname = "Serrano", { "Urraca", true, 45, evening("tavern", "troca receitas na taverna") } },
+        soldier = { surname = "Matos", { "Egas", false, 28, early("field", "corta lenha") } } },
 }
 
 -- what each trade tends to be good at; each person differs a little
@@ -497,8 +636,8 @@ local words = {
 
 local code = 0
 -- What someone in a state is doing. The state is "office_deed", or one of
--- those of an heir.
-local function doing_in(state, e)
+-- those of an heir; `says` has the words for the states of the day.
+local function doing_in(state, e, says)
     if state:match("^heir") then
         return "aprende o ofício da família"
     elseif state:match("^asking") then
@@ -510,13 +649,13 @@ local function doing_in(state, e)
     if state:match("^choosing_") then
         return "escolhe seu caminho"
     end
+    if says[state] then
+        return says[state]
+    end
     local deed = state:match("^%a+_(.+)$")
     local deeds = {
         idle = "descansa",
-        working = "trabalha (bolsa {money})",
-        answering = "responde pelo posto",
-        answering_at_work = "responde pelo posto",
-        answering_asleep = "responde pelo posto",
+        working = "trabalha para encher a bolsa (bolsa {money})",
         sleeping = "dorme",
         eating = "come (fome {hunger})",
         drinking = "bebe (sede {thirst})",
@@ -576,11 +715,15 @@ local function line_of(i, family, line, column, row)
                 end
             end
         end
-        local states, starts = {}, {}
+        local habit = someone[4]
+        local states, starts, says = {}, {}, {}
         for _, office in ipairs(possible) do
-            local own, back = life(v, office, name)
+            local own, back, words_of = life(v, office, name, habit)
             adopt(states, office, own)
             starts[office] = office .. "_" .. back
+            for deed, text in pairs(words_of) do
+                says[office .. "_" .. deed] = text
+            end
         end
         if parent then
             inheritance(states, v, name, parent.offices, possible, starts)
@@ -591,6 +734,12 @@ local function line_of(i, family, line, column, row)
             states = states,
         })
 
+        local x = villages[i].x - 2.4 + (column - 1) * 1.2
+        local z = villages[i].z + row + generation * 1.2
+        local spots = {}
+        for place, offset in pairs(places) do
+            spots[place] = z + offset
+        end
         register.entity(event(name), {
             components = {
                 ["base:person"] = {
@@ -623,10 +772,9 @@ local function line_of(i, family, line, column, row)
                 ["base:needs"] = { hunger = (code * 17) % 50, thirst = (code * 29) % 50 },
                 ["base:body"] = {},
                 ["base:clock"] = {},
-                ["engine:position"] = {
-                    x = villages[i].x - 2.4 + (column - 1) * 1.2,
-                    z = villages[i].z + row + generation * 1.2,
-                },
+                ["engine:position"] = { x = x, z = z },
+                ["base:goal"] = { x = x, z = z, speed = walking },
+                ["base:spots"] = spots,
             },
             machine = event(name .. "_life"),
         })
@@ -635,7 +783,7 @@ local function line_of(i, family, line, column, row)
         local here, e = villages[i].title, female and "a" or "o"
         local who = "{name} {surname}"
         for state in pairs(states) do
-            register.activity(event(name .. "_life"), state, who .. " " .. doing_in(state, e) .. ".")
+            register.activity(event(name .. "_life"), state, who .. " " .. doing_in(state, e, says) .. ".")
         end
         say(name .. "_wounded", who .. " cai ferid" .. e .. " na " .. here .. ".")
         say(name .. "_resisted", who .. " (guarda {guard}) apara o golpe dos saqueadores.")
@@ -706,8 +854,10 @@ for _, village in ipairs(villages) do
     tell(v, { "merchant" }, v .. "_surplus", v .. "_surplus")
     tell(v, order, v .. "_someone_sick", v .. "_someone_sick")
     tell(v, order, v .. "_cure", v .. "_cure")
-    tell(v, order, "dusk", "dusk")
-    tell(v, order, "dawn", "dawn")
+    for _, hour in ipairs({ "first_light", "dawn", "work_time", "noon", "afternoon",
+        "dusk", "evening", "bedtime", "fair_time" }) do
+        tell(v, order, hour, hour)
+    end
     tell(v, { "farmer", "soldier", "merchant" }, "blizzard", v .. "_frostbite")
     for _, other in ipairs(villages) do
         local w = other.name
