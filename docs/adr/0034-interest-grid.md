@@ -36,6 +36,12 @@ i5-1135G7, GCC, release, one thread, `bench: the grid against the plain look ove
 
 The cost for each player is 5 to 6 microseconds, mostly the choice of the nearest 64 among about 190 (and about 1160 in the crowd). Shared in thirds, a tick spends about 19 ms at 10 000 players, still over a tick of 16.7 ms and over the half of the budget of the whole world (ADR 0030 measured 26 ms for 110 000 bodies). It is the work of this module that scales with the players, so what is left is to cut it: a smaller radius or fewer than 64 pieces, or more processes. Not measured: the cost of `Game::snapshot` itself for the views, the sending, and a real network.
 
+## Positions kept with the cells (2026-12-02)
+
+Implemented, tested and measured. The grid now copies x and z next to the index of the view, in the order of the cells, so that choosing who is near reads one contiguous run for each cell and not a view for each candidate. What each player is told is the same. In the `bench` target (ADR 0038; release, pinned, 3 runs alternating), `near` for 10 000 players over 110 000 entities went from 49 to 54 ms to 41 to 42 ms, and for 1000 players over 10 000 from 3.9 to 4.0 ms to 3.5 to 3.9 ms. A third of a round is still about 14 ms of a tick of 16.7, so the limit above stays.
+
+Tried and left out: cells of half the radius (a few percent in `near`, within the noise, and a slower build), and reading the views by rows (2.7 to 2.1 ms of about 46, and it would change what is seen if a host removed a component).
+
 ## Limits
 
 - At 6000 entities the grid is not faster than the scan.

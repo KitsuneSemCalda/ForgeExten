@@ -35,8 +35,15 @@ class Interest {
 
     std::span<const runtime::EntityView> views_;
     float radius_ = 1.0f;
+    // Where an entity with a position is, copied so that a cell is read in one
+    // sweep.
+    struct Item {
+        float x, z;
+        std::uint32_t view; // into views_
+    };
     // views_ with a position, in cells: where each cell starts in items_
-    std::vector<std::uint32_t> start_, items_;
+    std::vector<std::uint32_t> start_;
+    std::vector<Item> items_;
     std::uint32_t mask_ = 0;
     std::vector<std::pair<float, std::uint32_t>> candidates_;
 };

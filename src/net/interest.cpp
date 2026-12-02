@@ -75,7 +75,8 @@ void Interest::build(std::span<const runtime::EntityView> views, float radius) {
         if (usable(views[i])) {
             const auto cell =
                 bucket((*views[i].position)[0], (*views[i].position)[2], 0, 0);
-            items_[start_[cell]++] = i;
+            items_[start_[cell]++] = {(*views[i].position)[0],
+                                      (*views[i].position)[2], i};
         }
     }
     // each start went to the end of its cell: shift them back
@@ -107,9 +108,10 @@ void Interest::near(std::uint32_t viewer, std::vector<Piece> &out) {
     for (std::size_t c = 0; c < count; ++c) {
         for (std::uint32_t k = start_[cells[c]]; k < start_[cells[c] + 1];
              ++k) {
-            const std::uint32_t i = items_[k];
-            const float dx = (*views_[i].position)[0] - at[0];
-            const float dz = (*views_[i].position)[2] - at[2];
+            const Item &item = items_[k];
+            const std::uint32_t i = item.view;
+            const float dx = item.x - at[0];
+            const float dz = item.z - at[2];
             const float squared = dx * dx + dz * dz;
             if (squared <= radius_ * radius_) {
                 candidates_.emplace_back(i == viewer ? -1.0f : squared, i);
