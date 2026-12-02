@@ -1,5 +1,6 @@
 #include "net/client.hpp"
 
+#include "content/fingerprint.hpp"
 #include "net/delta.hpp"
 
 #include <enet/enet.h>
@@ -111,7 +112,7 @@ Client::Client(const content::Content &content, const std::string &host,
         throw std::runtime_error("ENet did not start");
     }
     Impl &impl = *impl_;
-    impl.fingerprint_ = fingerprint(content);
+    impl.fingerprint_ = content::fingerprint(content);
     ENetAddress address;
     if (enet_address_set_host(&address, host.c_str()) != 0) {
         throw std::runtime_error("cannot find the host '" + host + "'");

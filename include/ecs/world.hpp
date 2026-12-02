@@ -36,6 +36,32 @@ class World {
 
     std::expected<void, WorldError> destroy(Entity entity);
 
+    // Puts a world with no entities as another one was: the generation of every
+    // index, which of them are alive (strictly increasing), and the free ones
+    // in the order they will be handed out, the last first. Grows the storage
+    // to hold `generations`. The components of the live entities are added
+    // after, with add(). The caller has checked the numbers: every index below
+    // generations.size(), the live and the free ones each once, together all.
+    void restore(std::span<const std::uint32_t> generations,
+                 std::span<const std::uint32_t> live,
+                 std::span<const std::uint32_t> free_order);
+
+    // What save and restore need to know: the generation of an index (below the
+    // capacity), the free indices in the order they are handed out (the last
+    // first), and whether any entity is alive.
+    std::uint32_t generation(std::uint32_t index) const {
+        return generations_[index];
+    }
+    const std::vector<std::uint32_t> &free_order() const { return free_; }
+    std::optional<Entity> find_first() const {
+        for (std::uint32_t i = 0; i < live_.size(); ++i) {
+            if (live_[i] != 0) {
+                return Entity{i, generations_[i]};
+            }
+        }
+        return std::nullopt;
+    }
+
     // The live entity that has this index, if any.
     std::optional<Entity> find(std::uint32_t index) const {
         if (index < generations_.size() && live_[index] != 0) {

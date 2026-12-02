@@ -28,7 +28,7 @@ The realm ran by itself. Nobody played: there was no input, no one to be and no 
 
 ## Limits
 
-- No save: leaving loses the game.
+- No save: leaving loses the game. (`run` and `serve` can save since [ADR 0036](0036-saving-the-game.md); `play` still cannot.)
 - Options have no conditions; content asks different questions instead.
 - Answers cannot carry a value or pick a target: each pair needs its own event.
 - Roles cannot be overridden by mods.

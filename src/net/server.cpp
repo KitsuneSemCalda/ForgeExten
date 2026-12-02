@@ -1,5 +1,6 @@
 #include "net/server.hpp"
 
+#include "content/fingerprint.hpp"
 #include "net/delta.hpp"
 #include "net/interest.hpp"
 
@@ -261,7 +262,7 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
         throw std::runtime_error("ENet did not start");
     }
     Impl &impl = *impl_;
-    impl.fingerprint_ = fingerprint(game.content());
+    impl.fingerprint_ = content::fingerprint(game.content());
     ENetAddress address;
     address.port = options.port;
     if (options.any) {

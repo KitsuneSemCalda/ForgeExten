@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "content/fingerprint.hpp"
 #include "net/client.hpp"
 #include "net/protocol.hpp"
 #include "net/server.hpp"
@@ -218,8 +219,8 @@ TEST_CASE("the fingerprint is the same for the same game and not for another") {
     const content::Content a = content_of(world);
     const content::Content b = content_of(world);
     const content::Content c = content_of(other_world);
-    CHECK(net::fingerprint(a) == net::fingerprint(b));
-    CHECK(net::fingerprint(a) != net::fingerprint(c));
+    CHECK(content::fingerprint(a) == content::fingerprint(b));
+    CHECK(content::fingerprint(a) != content::fingerprint(c));
 }
 
 TEST_CASE("a server needs controls to have someone join as") {

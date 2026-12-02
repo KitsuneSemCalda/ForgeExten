@@ -8,7 +8,10 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -114,6 +117,19 @@ class Game {
     // The same for an entity that is not the first of its type, as a server has
     // one for each player. The entity must be of the type of the controls.
     bool press(content::Key key, bool down, ecs::Entity target);
+
+    // The game as bytes, to be put back by restore() on a game made from the
+    // same content: the world, the tick, and what waits for the next tick.
+    // Between ticks only. What the last tick told (emitted, doing) is not kept.
+    std::vector<std::uint8_t> save();
+
+    // Puts a saved game in this one, which must be new: no entity made, no tick
+    // run. The text says what is wrong with `bytes` (another game, damaged,
+    // cut), and then the game must be thrown away, since it may be half done.
+    // Entities are as they were, with the same ids and generations. Messages
+    // that were being told are not.
+    std::expected<void, std::string>
+    restore(std::span<const std::uint8_t> bytes);
 
     // Advances one fixed step: sends the scene events that are due, answers the
     // events that wait, runs the current states, answers what they emitted,

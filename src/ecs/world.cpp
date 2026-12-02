@@ -2,6 +2,8 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
+
 namespace forgeexten::ecs {
 
 World::World(std::span<const std::size_t> field_counts,
@@ -27,6 +29,31 @@ Entity World::create() {
     free_.pop_back();
     live_[index] = 1;
     return Entity{index, generations_[index]};
+}
+
+void World::restore(std::span<const std::uint32_t> generations,
+                    std::span<const std::uint32_t> live,
+                    std::span<const std::uint32_t> free_order) {
+    VERIFY(free_.size() == capacity()); // no entity is alive
+    VERIFY(live.size() + free_order.size() == generations.size());
+    if (generations.size() > capacity()) {
+        reserve(static_cast<std::uint32_t>(generations.size()));
+    }
+    std::ranges::copy(generations, generations_.begin());
+    std::ranges::fill(live_, 0);
+    for (const std::uint32_t index : live) {
+        VERIFY(index < generations.size());
+        live_[index] = 1;
+    }
+    // what the storage has beyond the saved world is free, handed out last
+    free_.clear();
+    for (std::uint32_t i = capacity(); i > generations.size(); --i) {
+        free_.push_back(i - 1);
+    }
+    for (const std::uint32_t index : free_order) {
+        VERIFY(index < generations.size() && live_[index] == 0);
+        free_.push_back(index);
+    }
 }
 
 std::expected<void, WorldError> World::destroy(Entity entity) {

@@ -14,9 +14,11 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -293,14 +295,114 @@ class Display {
     bool failed_ = false;
 };
 
+// Where a game is kept between runs (ADR 0036).
+struct Keep {
+    std::string load; // a saved game to start from
+    std::string save; // where to write the game, now and then and at the end
+    std::uint64_t every = 60 * 60; // ticks between two saves
+};
+
+// Set by Ctrl+C, so that a run ends with a last save instead of being cut.
+volatile std::sig_atomic_t interrupted = 0;
+void on_interrupt(int) { interrupted = 1; }
+
+// Whether `argument` was one of the options about keeping a game, and took its
+// value from `argv`. False for `ok` when its value is wrong.
+bool keep_option(std::string_view argument, int &i, int argc, char **argv,
+                 Keep &keep, bool &consumed, std::uint32_t ticks_per_second) {
+    consumed = true;
+    const auto value = [&]() -> std::string_view {
+        return i + 1 < argc ? argv[++i] : "";
+    };
+    if (argument == "--save" || argument == "--load") {
+        const std::string_view path = value();
+        if (path.empty()) {
+            spdlog::error("{} needs a file", argument);
+            return false;
+        }
+        (argument == "--save" ? keep.save : keep.load) = std::string(path);
+        return true;
+    }
+    if (argument == "--save-every") {
+        std::uint64_t seconds = 0;
+        const std::string_view text = value();
+        const auto [end, error] =
+            std::from_chars(text.data(), text.data() + text.size(), seconds);
+        if (text.empty() || error != std::errc{} ||
+            end != text.data() + text.size() || seconds < 1) {
+            spdlog::error("--save-every needs a number of seconds");
+            return false;
+        }
+        keep.every = seconds * ticks_per_second;
+        return true;
+    }
+    consumed = false;
+    return true;
+}
+
+// The bytes of a file, or nothing if it cannot be read.
+std::optional<std::vector<std::uint8_t>> read_all(const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        return std::nullopt;
+    }
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(file),
+                                     std::istreambuf_iterator<char>());
+}
+
+// Writes next to the file and then renames it, so that a run cut in the middle
+// leaves the last good save and not half of a new one.
+bool write_atomic(const std::string &path,
+                  const std::vector<std::uint8_t> &bytes) {
+    const std::string temporary = path + ".part";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(bytes.data()),
+                   static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            return false;
+        }
+    }
+    std::error_code error;
+    std::filesystem::rename(temporary, path, error);
+    return !error;
+}
+
+void save_now(runtime::Game &game, const Keep &keep) {
+    if (keep.save.empty()) {
+        return;
+    }
+    if (write_atomic(keep.save, game.save())) {
+        spdlog::info("game saved at tick {}", game.now());
+    } else {
+        spdlog::error("cannot write {}", keep.save);
+    }
+}
+
+// Puts a saved game in a new one. False, with the error told, if it cannot.
+bool load_saved(runtime::Game &game, const std::string &path) {
+    const auto bytes = read_all(path);
+    if (!bytes) {
+        spdlog::error("cannot read {}", path);
+        return false;
+    }
+    if (const auto restored = game.restore(*bytes); !restored) {
+        spdlog::error("{}: {}", path, restored.error());
+        return false;
+    }
+    spdlog::info("game loaded at tick {}", game.now());
+    return true;
+}
+
 // Runs until interrupted, in real time. With `ticks`, runs that many: at once,
 // unless a window shows them.
 void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
-          Display *display) {
+          Display *display, const Keep &keep) {
+    std::signal(SIGINT, on_interrupt);
     auto due = std::chrono::steady_clock::now();
     std::vector<runtime::Doing> doing;
     doing.reserve(game.world().capacity());
-    while (!ticks || game.now() < *ticks) {
+    while ((!ticks || game.now() < *ticks) && interrupted == 0) {
         if (!ticks || display != nullptr) {
             std::this_thread::sleep_until(due);
             due = runtime::next_step(due, std::chrono::steady_clock::now());
@@ -309,10 +411,14 @@ void play(runtime::Game &game, std::optional<std::uint64_t> ticks,
         game.tick();
         log_tick(game, tick);
         log_doing(game, tick, doing);
+        if (game.now() % keep.every == 0) {
+            save_now(game, keep);
+        }
         if (display != nullptr && !display->show(game)) {
-            return;
+            break;
         }
     }
+    save_now(game, keep);
 }
 
 // Room for the scene that starts the world and as much again for what comes,
@@ -416,8 +522,17 @@ int run(int argc, char **argv) {
     const char *directory = "packages";
     std::optional<std::uint64_t> ticks;
     bool window = false;
+    Keep keep;
     for (int i = 0; i < argc; ++i) {
         const std::string_view argument = argv[i];
+        bool consumed = false;
+        if (!keep_option(argument, i, argc, argv, keep, consumed,
+                         runtime::ticks_per_second)) {
+            return 1;
+        }
+        if (consumed) {
+            continue;
+        }
         if (argument == "--debug") {
             spdlog::set_level(spdlog::level::debug);
         } else if (argument == "--window") {
@@ -449,9 +564,16 @@ int run(int argc, char **argv) {
     spdlog::flush_on(spdlog::level::debug);
     const std::uint32_t capacity = capacity_for(content);
     runtime::Game game(std::move(content), capacity);
-    game.load(0);
-    for (const ecs::Entity entity : game.spawned()) {
-        log_state(game, entity, view(label(game, entity)));
+    if (!keep.load.empty()) {
+        // the scenes that were loaded are in the saved game
+        if (!load_saved(game, keep.load)) {
+            return 1;
+        }
+    } else {
+        game.load(0);
+        for (const ecs::Entity entity : game.spawned()) {
+            log_state(game, entity, view(label(game, entity)));
+        }
     }
     std::optional<Display> display;
     if (window) {
@@ -467,7 +589,7 @@ int run(int argc, char **argv) {
             return 1;
         }
     }
-    play(game, ticks, display ? &*display : nullptr);
+    play(game, ticks, display ? &*display : nullptr, keep);
     return display && display->failed() ? 1 : 0;
 }
 
@@ -491,11 +613,20 @@ int serve(int argc, char **argv) {
     std::optional<std::uint64_t> ticks;
     net::ServerOptions options;
     options.port = default_port;
+    Keep keep;
     for (int i = 0; i < argc; ++i) {
         const std::string_view argument = argv[i];
         const auto next = [&]() -> std::string_view {
             return i + 1 < argc ? argv[++i] : "";
         };
+        bool consumed = false;
+        if (!keep_option(argument, i, argc, argv, keep, consumed,
+                         runtime::ticks_per_second)) {
+            return 1;
+        }
+        if (consumed) {
+            continue;
+        }
         if (argument == "--port") {
             if (!read_port(next(), options.port)) {
                 spdlog::error("--port needs a number from 1 to 65535");
@@ -533,16 +664,37 @@ int serve(int argc, char **argv) {
             capacity_for(content),
             static_cast<std::uint32_t>(2 * options.max_players));
         runtime::Game game(std::move(content), capacity);
-        game.load(0);
+        if (!keep.load.empty()) {
+            if (!load_saved(game, keep.load)) {
+                return 1;
+            }
+            // the players of that run are gone: their entities are not kept,
+            // and each player that joins gets a new one
+            std::vector<runtime::EntityView> views;
+            game.snapshot(views);
+            const std::size_t player_type = game.content().controls->entity;
+            for (const runtime::EntityView &view : views) {
+                if (view.type == player_type) {
+                    game.world().destroy(view.entity).value();
+                }
+            }
+        } else {
+            game.load(0);
+        }
         net::Server server(game, options);
+        std::signal(SIGINT, on_interrupt);
         auto due = std::chrono::steady_clock::now();
-        while (!ticks || game.now() < *ticks) {
+        while ((!ticks || game.now() < *ticks) && interrupted == 0) {
             std::this_thread::sleep_until(due);
             due = runtime::next_step(due, std::chrono::steady_clock::now());
             server.poll();
             game.tick();
             server.after_tick();
+            if (game.now() % keep.every == 0) {
+                save_now(game, keep);
+            }
         }
+        save_now(game, keep);
     } catch (const std::exception &error) {
         spdlog::error("serve failed: {}", error.what());
         return 1;
@@ -677,6 +829,7 @@ int install_skills() {
 void log_usage() {
     spdlog::info("usage: ForgeExten new <name>");
     spdlog::info("       ForgeExten run [--debug] [--window] [--ticks N] "
+                 "[--load file] [--save file] [--save-every seconds] "
                  "[packages directory]");
     spdlog::info("       ForgeExten play [--role name] [--ticks N] "
                  "[packages directory]");
@@ -684,7 +837,8 @@ void log_usage() {
     spdlog::info("       ForgeExten licenses");
 #ifdef FORGEEXTEN_NET
     spdlog::info("       ForgeExten serve [--port N] [--public] "
-                 "[--max-players N] [--ticks N] [packages directory]");
+                 "[--max-players N] [--ticks N] [--load file] [--save file] "
+                 "[--save-every seconds] [packages directory]");
     spdlog::info("       ForgeExten join <host[:port]> [--window] [--ticks N] "
                  "[packages directory]");
 #endif

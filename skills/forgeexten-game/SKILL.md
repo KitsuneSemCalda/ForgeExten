@@ -12,6 +12,8 @@ ForgeExten new my_game      # a-z, 0-9 and _; refuses an existing path
 cd my_game
 ForgeExten run              # runs ./packages until interrupted
 ForgeExten run --ticks 600  # runs 600 ticks at once and stops
+ForgeExten run --save a.sav # also saves the game now and then and at the end (--save-every SECONDS)
+ForgeExten run --load a.sav # goes on from a saved game of the same packages
 ForgeExten play             # plays a role, asking choices in the terminal
 ForgeExten licenses         # prints the license of the embedded font
 ForgeExten serve            # runs the world and lets players join (port 7777, this machine only)
@@ -58,4 +60,4 @@ Each package has its own Lua state: globals are not shared between packages. Onl
 
 ## Not available yet
 
-Audio does not exist. A server (`serve`) runs the world in real time and each player that joins gets one entity of the type that `register.controls` names, at the position that type starts with; keys go to it and each player is told, three ticks apart, what is within 60 meters of it (at most 64 things). A client (`join`) runs no world of its own and has no hud. Use `--public` only to let other machines in: there is no encryption or login. Input is the choices of `play` in the terminal and, in `ForgeExten run --window`, the keys of `register.controls`. A game today is a world of scripted scenes that logs to the terminal, and `ForgeExten run --window` draws it, with a camera and lines of text if the content registers them. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.
+Audio does not exist. A server (`serve`) runs the world in real time and each player that joins gets one entity of the type that `register.controls` names, at the position that type starts with; keys go to it and each player is told, three ticks apart, what is within 60 meters of it (at most 64 things). `serve` takes `--save` and `--load` too; a server that loads a game forgets the entities of the players of the run before. A saved game is refused if the packages changed names (components, fields, entities, machines, states, events). A client (`join`) runs no world of its own and has no hud. Use `--public` only to let other machines in: there is no encryption or login. Input is the choices of `play` in the terminal and, in `ForgeExten run --window`, the keys of `register.controls`. A game today is a world of scripted scenes that logs to the terminal, and `ForgeExten run --window` draws it, with a camera and lines of text if the content registers them. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.

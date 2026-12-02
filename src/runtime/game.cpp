@@ -1,5 +1,7 @@
 #include "runtime/game.hpp"
 
+#include "flags.hpp"
+
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
@@ -10,21 +12,9 @@ namespace forgeexten::runtime {
 
 namespace {
 
-// where an event is in a tick
-constexpr std::uint8_t is_pending = 1;  // in pending_, not answered yet
-constexpr std::uint8_t is_answered = 2; // the rules have had it
-constexpr std::uint8_t is_deferred = 4; // in deferred_
-
-// A generation as engine:self holds it: exact in a float.
-constexpr std::uint32_t generation_mask = 0xffffff;
-
 // What the loops over bodies may do in one tick, for each body that exists.
 constexpr std::size_t max_touches_per_body = 8;
 constexpr std::uint64_t max_checks_per_body = 64;
-
-// where an entity's emission of an event is, in reached_
-constexpr char reached_now = 1;  // in instanced_
-constexpr char reached_next = 2; // in instanced_next_
 
 std::vector<std::size_t> field_counts(const content::Content &content) {
     std::vector<std::size_t> counts;

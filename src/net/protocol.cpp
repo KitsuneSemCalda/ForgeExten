@@ -291,42 +291,4 @@ bool decode(std::span<const std::uint8_t> bytes, Snapshot &out) {
     return true;
 }
 
-std::uint32_t fingerprint(const content::Content &content) {
-    // FNV-1a over what makes two games the same game for a client
-    std::uint32_t hash = 2166136261u;
-    const auto add = [&](std::string_view text) {
-        for (const char c : text) {
-            hash = (hash ^ static_cast<std::uint8_t>(c)) * 16777619u;
-        }
-        hash = (hash ^ 0xffu) * 16777619u; // where a name ends
-    };
-    for (const content::ComponentType &component : content.components) {
-        add(component.name);
-        for (const content::Field &field : component.fields) {
-            add(field.name);
-        }
-    }
-    for (const content::EntityType &entity : content.entities) {
-        add(entity.name);
-    }
-    for (const content::Machine &machine : content.machines) {
-        add(machine.name);
-        for (const content::State &state : machine.states) {
-            add(state.name);
-        }
-    }
-    for (const std::string &event : content.events) {
-        add(event);
-    }
-    if (content.controls) {
-        add(content.controls->name);
-        for (const auto &[key, events] : content.controls->keys) {
-            add(content::key_names[static_cast<std::size_t>(key)]);
-            add(events.down ? content.events[*events.down] : "");
-            add(events.up ? content.events[*events.up] : "");
-        }
-    }
-    return hash;
-}
-
 } // namespace forgeexten::net

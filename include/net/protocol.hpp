@@ -99,8 +99,4 @@ bool decode(std::span<const std::uint8_t> bytes, Snapshot &out);
 bool decode(std::span<const std::uint8_t> bytes, Delta &out);
 bool decode(std::span<const std::uint8_t> bytes, Ack &out);
 
-// A number that is the same for the same content, so that a client and a
-// server that loaded different games refuse each other.
-std::uint32_t fingerprint(const content::Content &content);
-
 } // namespace forgeexten::net
