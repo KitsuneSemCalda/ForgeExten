@@ -8,7 +8,7 @@ namespace AK {
 
 void SparseSet::reserve(std::uint32_t capacity) {
     VERIFY(capacity >= sparse_.size());
-    sparse_.resize(capacity, none_);
+    sparse_.resize(capacity, none);
     owners_.reserve(capacity);
     for (std::vector<float> &column : columns_) {
         column.reserve(capacity);
@@ -29,7 +29,7 @@ void SparseSet::insert(std::uint32_t index, std::span<const float> values) {
 void SparseSet::erase(std::uint32_t index) {
     VERIFY(contains(index));
     swap_at(sparse_[index], size() - 1);
-    sparse_[index] = none_;
+    sparse_[index] = none;
     owners_.pop_back();
     for (std::vector<float> &column : columns_) {
         column.pop_back();

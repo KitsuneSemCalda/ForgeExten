@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AK/verify.hpp"
+
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -12,6 +14,9 @@ namespace AK {
 // Only reserve() allocates.
 class SparseSet {
   public:
+    // What row_of() says of an index that is not in the set.
+    static constexpr std::uint32_t none = 0xffffffffu;
+
     explicit SparseSet(std::size_t fields) : columns_(fields) {}
 
     void reserve(std::uint32_t capacity);
@@ -20,8 +25,17 @@ class SparseSet {
         return static_cast<std::uint32_t>(owners_.size());
     }
 
-    bool contains(std::uint32_t index) const {
-        return index < sparse_.size() && sparse_[index] != none_;
+    bool contains(std::uint32_t index) const { return row_of(index) != none; }
+
+    // The row of the index, or none. Valid until the next structural change.
+    std::uint32_t row_of(std::uint32_t index) const {
+        return index < sparse_.size() ? sparse_[index] : none;
+    }
+
+    // The values of a field, by row. Valid until the next structural change.
+    float *column(std::size_t field) {
+        VERIFY(field < columns_.size());
+        return columns_[field].data();
     }
 
     // The index must be below the capacity and not yet in the set, and
@@ -41,8 +55,6 @@ class SparseSet {
     float &value(std::uint32_t index, std::size_t field);
 
   private:
-    static constexpr std::uint32_t none_ = 0xffffffffu;
-
     std::vector<std::uint32_t> sparse_;
     std::vector<std::uint32_t> owners_;
     std::vector<std::vector<float>> columns_;

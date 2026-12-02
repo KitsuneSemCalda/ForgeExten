@@ -117,3 +117,40 @@ TEST_CASE(
     CHECK(world.find(reused.index) != entity); // the old handle is not alive
     CHECK(world.find(1000) == std::nullopt);
 }
+
+TEST_CASE("each_rows gives the same entities as each, with their rows") {
+    ecs::World world(field_counts, 4);
+    std::vector<ecs::Entity> made;
+    for (int i = 0; i < 20; ++i) {
+        made.push_back(world.create());
+        const float n = static_cast<float>(i);
+        if (i % 2 == 0) {
+            REQUIRE(world.add(made.back(), a, one(n)));
+        }
+        if (i % 3 == 0) {
+            REQUIRE(world.add(made.back(), b, two(n, -n)));
+        }
+        if (i % 5 == 0) {
+            REQUIRE(world.add(made.back(), tag, {}));
+        }
+    }
+    // so that rows are not in the order of the indices
+    REQUIRE(world.destroy(made[0]));
+    REQUIRE(world.remove(made[6], a));
+    REQUIRE(world.add(made[6], a, one(6)));
+
+    const ecs::ComponentId with[] = {a, b};
+    const ecs::ComponentId without[] = {tag};
+    std::vector<ecs::Entity> expected;
+    world.each(with, without,
+               [&](ecs::Entity entity) { expected.push_back(entity); });
+    REQUIRE_FALSE(expected.empty());
+    std::vector<ecs::Entity> seen;
+    world.each_rows(with, without, [&](ecs::Entity entity, ecs::Rows rows) {
+        seen.push_back(entity);
+        CHECK(&world.column(a, 0)[rows[a]] == &world.value(entity, a, 0));
+        CHECK(&world.column(b, 0)[rows[b]] == &world.value(entity, b, 0));
+        CHECK(&world.column(b, 1)[rows[b]] == &world.value(entity, b, 1));
+    });
+    CHECK(seen == expected);
+}

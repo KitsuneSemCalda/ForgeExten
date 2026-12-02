@@ -23,3 +23,17 @@ TEST_CASE("erase keeps the other rows reachable") {
     set.erase(6);
     CHECK(set.value(4, 0) == 40);
 }
+
+TEST_CASE("a row and a column reach the same value as value()") {
+    AK::SparseSet set(2);
+    set.reserve(8);
+    set.insert(1, two(10, 11));
+    set.insert(4, two(40, 41));
+    CHECK(set.row_of(2) == AK::SparseSet::none);
+    CHECK(set.row_of(100) == AK::SparseSet::none);
+    CHECK(set.column(1)[set.row_of(4)] == 41);
+    CHECK(&set.column(0)[set.row_of(1)] == &set.value(1, 0));
+    set.erase(1); // the last row moves into the hole
+    CHECK(set.row_of(1) == AK::SparseSet::none);
+    CHECK(set.column(1)[set.row_of(4)] == 41);
+}

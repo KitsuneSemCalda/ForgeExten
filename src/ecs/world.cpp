@@ -13,6 +13,7 @@ World::World(std::span<const std::size_t> field_counts,
     for (const std::size_t fields : field_counts) {
         sets_.emplace_back(fields);
     }
+    rows_.resize(field_counts.size());
     reserve(capacity);
 }
 

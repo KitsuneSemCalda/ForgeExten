@@ -209,8 +209,6 @@ class Game {
                  std::optional<float> value2 = std::nullopt);
     // Puts the entity in the state, and on through the conditions that hold.
     void enter(std::size_t machine, ecs::Entity entity, content::StateId state);
-    const content::Condition *first_met(ecs::Entity entity,
-                                        const content::State &state);
     // Emits the event of a state just entered.
     void announce(ecs::Entity entity, const content::State &state);
     // Calls deliver on every entity that has all of `required`.
@@ -226,7 +224,6 @@ class Game {
     void apply_rules(content::EventId event);
     // Applies the rules to every pending event, and to those that come of it.
     void answer_events();
-    bool run(const content::Behavior &behavior, ecs::Entity entity);
     void reserve_buffers();
 
     // An event that an entity emitted, for the rules that reach that entity or

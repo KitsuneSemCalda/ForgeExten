@@ -16,6 +16,9 @@ using ComponentId = std::uint32_t;
 
 enum class WorldError { dead_entity, already_has_component, missing_component };
 
+// Where an entity's values are: its row in each component, by ComponentId.
+using Rows = std::span<const std::uint32_t>;
+
 // Entities and their components. The component types are set at construction.
 class World {
   public:
@@ -87,6 +90,13 @@ class World {
         return sets_[component].value(entity.index, field);
     }
 
+    // The values of a field of a component, by row. Valid until the next
+    // structural change.
+    float *column(ComponentId component, std::size_t field) {
+        VERIFY(component < sets_.size());
+        return sets_[component].column(field);
+    }
+
     // True for a live entity with all of `with` and none of `without`.
     bool matches(Entity entity, std::span<const ComponentId> with,
                  std::span<const ComponentId> without) const {
@@ -116,6 +126,41 @@ class World {
         --iterating_;
     }
 
+    // Like each(), but each entity is looked up once in each component of
+    // `with`: fn(entity, rows) reads column(c, field)[rows[c]] for those.
+    // The rows of other components are meaningless. Not to be called from
+    // inside itself, and fn must not create, destroy, add or remove.
+    template <class Fn>
+    void each_rows(std::span<const ComponentId> with,
+                   std::span<const ComponentId> without, Fn &&fn) {
+        VERIFY(!with.empty());
+        VERIFY(!reading_rows_);
+        ComponentId driver = with.front();
+        for (const ComponentId id : with) {
+            if (set(id).size() < set(driver).size()) {
+                driver = id;
+            }
+        }
+        reading_rows_ = true;
+        ++iterating_;
+        for (std::uint32_t i = 0, n = set(driver).size(); i < n; ++i) {
+            const std::uint32_t index = set(driver).owner_at(i);
+            bool matches = true;
+            for (const ComponentId id : with) {
+                rows_[id] = set(id).row_of(index);
+                matches = matches && rows_[id] != AK::SparseSet::none;
+            }
+            for (const ComponentId id : without) {
+                matches = matches && !set(id).contains(index);
+            }
+            if (matches) {
+                fn(Entity{index, generations_[index]}, Rows(rows_));
+            }
+        }
+        --iterating_;
+        reading_rows_ = false;
+    }
+
   private:
     const AK::SparseSet &set(ComponentId component) const {
         VERIFY(component < sets_.size());
@@ -140,7 +185,9 @@ class World {
     std::vector<char> live_; // per index: created and not destroyed
     std::vector<std::uint32_t> free_;
     std::vector<AK::SparseSet> sets_;
+    std::vector<std::uint32_t> rows_; // per component, for each_rows()
     int iterating_ = 0;
+    bool reading_rows_ = false;
 };
 
 } // namespace forgeexten::ecs

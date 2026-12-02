@@ -26,18 +26,30 @@ std::vector<std::size_t> field_counts(const content::Content &content) {
     return counts;
 }
 
-float &at(ecs::World &world, ecs::Entity entity, content::FieldRef ref) {
-    return world.value(entity, ref.component, ref.field);
-}
+// How a behavior reaches the fields of its entity: by looking the entity up on
+// each read, or through the rows that each_rows() already found.
+struct ByEntity {
+    ecs::World &world;
+    ecs::Entity entity;
+    float &operator()(content::FieldRef ref) const {
+        return world.value(entity, ref.component, ref.field);
+    }
+};
+struct ByRows {
+    ecs::World &world;
+    ecs::Rows rows;
+    float &operator()(content::FieldRef ref) const {
+        return world.column(ref.component, ref.field)[rows[ref.component]];
+    }
+};
 
 // True once `value` has reached `to`.
-bool apply(ecs::World &world, ecs::Entity entity,
-           const content::MoveBehavior &move) {
-    const float target = at(world, entity, move.to);
-    float &value = at(world, entity, move.value);
+template <class At>
+bool apply(const At &at, const content::MoveBehavior &move) {
+    const float target = at(move.to);
+    float &value = at(move.value);
     const float remaining = target - value;
-    const float step =
-        std::max(at(world, entity, move.speed), 0.0f) * fixed_step_seconds;
+    const float step = std::max(at(move.speed), 0.0f) * fixed_step_seconds;
     if (std::abs(remaining) > step) {
         value += std::copysign(step, remaining);
         return false;
@@ -47,32 +59,40 @@ bool apply(ecs::World &world, ecs::Entity entity,
 }
 
 // Set and add are finished the moment they are applied.
-bool apply(ecs::World &world, ecs::Entity entity,
-           const content::SetBehavior &set) {
-    at(world, entity, set.value) = at(world, entity, set.to);
+template <class At> bool apply(const At &at, const content::SetBehavior &set) {
+    at(set.value) = at(set.to);
     return true;
 }
 
-bool apply(ecs::World &world, ecs::Entity entity,
-           const content::AddBehavior &add) {
-    at(world, entity, add.value) += at(world, entity, add.by);
+template <class At> bool apply(const At &at, const content::AddBehavior &add) {
+    at(add.value) += at(add.by);
     return true;
 }
 
 // Step goes on for as long as it runs: it is never done.
-bool apply(ecs::World &world, ecs::Entity entity,
-           const content::StepBehavior &step) {
-    at(world, entity, step.value) += at(world, entity, step.by) *
-                                     at(world, entity, step.speed) *
-                                     fixed_step_seconds;
+template <class At>
+bool apply(const At &at, const content::StepBehavior &step) {
+    at(step.value) += at(step.by) * at(step.speed) * fixed_step_seconds;
     return false;
 }
 
-bool holds(ecs::World &world, ecs::Entity entity,
-           const content::Condition &condition) {
-    const float value = at(world, entity, condition.value);
-    const float bound = at(world, entity, condition.bound);
-    return condition.at_least ? value >= bound : value <= bound;
+// True when the behavior is done.
+template <class At> bool run(const At &at, const content::Behavior &behavior) {
+    return std::visit([&at](const auto &kind) { return apply(at, kind); },
+                      behavior);
+}
+
+// The first condition of the state that holds, if any.
+template <class At>
+const content::Condition *first_met(const At &at, const content::State &state) {
+    for (const content::Condition &condition : state.when) {
+        const float value = at(condition.value);
+        const float bound = at(condition.bound);
+        if (condition.at_least ? value >= bound : value <= bound) {
+            return &condition;
+        }
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -245,7 +265,7 @@ void Game::load(std::size_t scene) {
     for (const content::SceneEntity &entry : source.entities) {
         entities.push_back(spawn(entry.type));
         for (const content::FieldValue &value : entry.values) {
-            at(world_, entities.back(), value.field) = value.value;
+            ByEntity{world_, entities.back()}(value.field) = value.value;
         }
         if (first) {
             Name &name = names_[entities.back().index];
@@ -364,7 +384,7 @@ void Game::describe(const content::Sentence &sentence, ecs::Entity entity,
     write(
         sentence, type,
         [&](std::size_t, content::FieldRef ref) {
-            return at(world_, entity, ref);
+            return ByEntity{world_, entity}(ref);
         },
         out);
 }
@@ -424,7 +444,8 @@ void Game::enter(std::size_t machine, ecs::Entity entity,
         if (entered.emit) {
             announce(entity, entered);
         }
-        const content::Condition *met = first_met(entity, entered);
+        const content::Condition *met =
+            first_met(ByEntity{world_, entity}, entered);
         if (met == nullptr) {
             return;
         }
@@ -432,25 +453,15 @@ void Game::enter(std::size_t machine, ecs::Entity entity,
     }
 }
 
-const content::Condition *Game::first_met(ecs::Entity entity,
-                                          const content::State &state) {
-    for (const content::Condition &condition : state.when) {
-        if (holds(world_, entity, condition)) {
-            return &condition;
-        }
-    }
-    return nullptr;
-}
-
 void Game::announce(ecs::Entity entity, const content::State &state) {
     const content::EventId emit = *state.emit;
     std::optional<float> value;
     std::optional<float> value2;
     if (state.carry) {
-        value = at(world_, entity, *state.carry);
+        value = ByEntity{world_, entity}(*state.carry);
     }
     if (state.carry2) {
-        value2 = at(world_, entity, *state.carry2);
+        value2 = ByEntity{world_, entity}(*state.carry2);
     }
     queue(emit, value, value2);
     if (instanced_rule_[emit] != 0) {
@@ -473,7 +484,7 @@ void Game::announce(ecs::Entity entity, const content::State &state) {
             const std::vector<content::FieldRef> &refs =
                 found->refs[event.type];
             for (std::size_t i = 0; i < refs.size(); ++i) {
-                event.fields[i] = at(world_, entity, refs[i]);
+                event.fields[i] = ByEntity{world_, entity}(refs[i]);
             }
         }
         emitting_.push_back(event);
@@ -490,10 +501,10 @@ void Game::deliver(std::size_t machine, ecs::Entity entity,
          content_.machines[machine].states[current].transitions) {
         if (transition.on == event) {
             if (transition.store && value) {
-                at(world_, entity, *transition.store) = *value;
+                ByEntity{world_, entity}(*transition.store) = *value;
             }
             if (transition.store2 && value2) {
-                at(world_, entity, *transition.store2) = *value2;
+                ByEntity{world_, entity}(*transition.store2) = *value2;
             }
             enter(machine, entity, transition.target);
             return;
@@ -595,14 +606,6 @@ void Game::send(content::EventId event, std::optional<ecs::Entity> target) {
     queue(event, std::nullopt);
 }
 
-bool Game::run(const content::Behavior &behavior, ecs::Entity entity) {
-    return std::visit(
-        [this, entity](const auto &kind) {
-            return apply(world_, entity, kind);
-        },
-        behavior);
-}
-
 void Game::apply_rules(content::EventId event) {
     for (const content::Rule &rule : content_.rules) {
         if (rule.on != event) {
@@ -641,16 +644,18 @@ void Game::resolve_bodies() {
     bodies_.clear();
     float widest = 0.0f;
     const ecs::ComponentId required[] = {*body_, *position_};
-    world_.each(required, {}, [&](ecs::Entity entity) {
-        // fields of engine:body are radius, solid, fixed; of position x, y, z
-        const float radius = world_.value(entity, *body_, 0);
-        const float x = world_.value(entity, *position_, 0);
-        const float z = world_.value(entity, *position_, 2);
+    // fields of engine:body are radius, solid, fixed; of position x, y, z
+    world_.each_rows(required, {}, [&](ecs::Entity entity, ecs::Rows rows) {
+        const std::uint32_t body = rows[*body_];
+        const std::uint32_t position = rows[*position_];
+        const float radius = world_.column(*body_, 0)[body];
+        const float x = world_.column(*position_, 0)[position];
+        const float z = world_.column(*position_, 2)[position];
         if (std::isfinite(radius) && std::isfinite(x) && std::isfinite(z) &&
             radius > 0.0f && std::abs(x) < 1.0e6f && std::abs(z) < 1.0e6f) {
             bodies_.push_back({entity, x, z, radius,
-                               world_.value(entity, *body_, 1) != 0.0f,
-                               world_.value(entity, *body_, 2) != 0.0f,
+                               world_.column(*body_, 1)[body] != 0.0f,
+                               world_.column(*body_, 2)[body] != 0.0f,
                                names_[entity.index].type});
             widest = std::max(widest, radius);
         }
@@ -859,25 +864,30 @@ void Game::tick() {
     // the entities: what each current state does
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
         const content::Machine &machine = content_.machines[m];
-        world_.each(required_[m], {}, [&](ecs::Entity entity) {
-            const auto id = static_cast<content::StateId>(
-                world_.value(entity, state_component(m), 0));
-            const content::State &state = machine.states[id];
-            if (const content::Condition *met = first_met(entity, state)) {
-                enter(m, entity, met->target);
-                return;
-            }
-            if (state.run && run(*state.run, entity) && state.done) {
-                enter(m, entity, *state.done);
-            }
-        });
+        const ecs::ComponentId held = state_component(m);
+        world_.each_rows(
+            required_[m], {}, [&](ecs::Entity entity, ecs::Rows rows) {
+                const ByRows at{world_, rows};
+                const auto id = static_cast<content::StateId>(
+                    world_.column(held, 0)[rows[held]]);
+                const content::State &state = machine.states[id];
+                if (const content::Condition *met = first_met(at, state)) {
+                    enter(m, entity, met->target);
+                    return;
+                }
+                if (state.run && run(at, *state.run) && state.done) {
+                    enter(m, entity, *state.done);
+                }
+            });
     }
 
     answer_events();
 
     for (const content::System &system : content_.systems) {
-        world_.each(system.with, system.without,
-                    [&](ecs::Entity entity) { run(system.behavior, entity); });
+        world_.each_rows(system.with, system.without,
+                         [&](ecs::Entity, ecs::Rows rows) {
+                             run(ByRows{world_, rows}, system.behavior);
+                         });
     }
 
     resolve_bodies();
