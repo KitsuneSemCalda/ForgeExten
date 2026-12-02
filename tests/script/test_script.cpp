@@ -139,6 +139,28 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {system_script(with + "run = behavior.move { value = 'c.z' }"),
          "has no field 'z'"},
         {system_script(with + "run = behavior.move {}"), "is required"},
+        {system_script(with + "run = behavior.set { value = 'c.n', "
+                              "to = 'c.n' }"),
+         "only move can run in a system"},
+        {system_script(with + "run = behavior.add { value = 'c.n', "
+                              "by = 'c.n' }"),
+         "only move can run in a system"},
+        {state("run = behavior.set { value = 'c.n', to = 'c.n' }"),
+         "needs done"},
+        {state("run = behavior.add { value = 'c.n', by = 'c.n' }"),
+         "needs done"},
+        {state("run = behavior.set { value = 'c.n' }, done = 'a'"),
+         "is required"},
+        {state("run = behavior.add { value = 'c.n' }, done = 'a'"),
+         "is required"},
+        {state("run = behavior.add { value = 'c.n', by = 'c.b' }, done = 'a'"),
+         "number field"},
+        {state("run = behavior.set { value = 'c.n', to = 'c.n', "
+               "by = 'c.n' }, done = 'a'"),
+         "unknown key 'by'"},
+        {state("run = behavior.add { value = 'c.n', by = 'c.n', "
+               "speed = 'c.n' }, done = 'a'"),
+         "unknown key 'speed'"},
         {system_script(with + "run = behavior.move { vale = 'c.n' }"),
          "unknown key 'vale'"},
         {system_script(with + "run = " + move) + entity("['t:c'] = { n = 0 }"),

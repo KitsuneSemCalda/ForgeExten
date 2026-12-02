@@ -735,3 +735,88 @@ TEST_CASE("a message is filled from the entity, even one that is gone") {
     REQUIRE(game.describe(game.emitted().front(), line));
     CHECK(std::string(line.data(), line.size()) == "Ana, 47 (true).");
 }
+
+namespace {
+
+// A purse, a price and a magazine, in a machine whose states change them.
+// Fields are sorted by name: ammo 0, cap 1, coins 2, price 3.
+content::Content effects(const std::string &states) {
+    return script::load_script(
+        "register.component('t:p', { coins = 10, price = -3, cap = 8, "
+        "ammo = 0 })"
+        "register.machine('t:m', { with = { p = 't:p' }, initial = 'a', "
+        "states = " +
+        states +
+        " }) register.entity('t:e', { components = { ['t:p'] = {} }, "
+        "machine = 't:m' })");
+}
+
+constexpr std::uint32_t ammo = 0;
+constexpr std::uint32_t coins = 2;
+
+const std::string pay =
+    "run = behavior.add { value = 'p.coins', by = 'p.price' }";
+
+} // namespace
+
+TEST_CASE("add changes a value once and done is followed in the same tick") {
+    runtime::Game game(effects("{ a = { " + pay + ", done = 'b' }, b = {} }"),
+                       4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    CHECK(game.world().value(entity, 0, coins) == 7.0f); // the price is -3
+    game.tick();
+    CHECK(game.world().value(entity, 0, coins) == 7.0f);
+}
+
+TEST_CASE("set copies one field into another") {
+    runtime::Game game(
+        effects("{ a = { run = behavior.set { value = 'p.ammo', to = 'p.cap' "
+                "}, done = 'b' }, b = {} }"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    CHECK(game.world().value(entity, 0, ammo) == 8.0f);
+}
+
+TEST_CASE("each set or add costs its state and a tick") {
+    runtime::Game game(effects("{ a = { " + pay + ", done = 'b' }, b = { " +
+                               pay + ", done = 'c' }, c = {} }"),
+                       4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    CHECK(game.world().value(entity, 0, coins) == 7.0f);
+    game.tick();
+    CHECK(game.state(entity) == "c");
+    CHECK(game.world().value(entity, 0, coins) == 4.0f);
+}
+
+TEST_CASE("a condition that holds on entry skips the set or add of the state") {
+    runtime::Game game(
+        effects("{ a = { " + pay + ", done = 'b' }, b = { " + pay +
+                ", done = 'd', when = { { value = 'p.coins', at_most = "
+                "'p.cap', to = 'c' } } }, c = {}, d = {} }"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    CHECK(game.state(entity) == "c"); // 7 is at most 8 as b is entered
+    CHECK(game.world().value(entity, 0, coins) == 7.0f); // b did not pay
+}
+
+TEST_CASE("states that set and add in a loop do not allocate") {
+    runtime::Game game(effects("{ a = { " + pay + ", done = 'b' }, b = { " +
+                               pay + ", done = 'a' } }"),
+                       4);
+    const ecs::Entity entity = game.spawn(0);
+    game.tick();
+    const long before = allocations;
+    for (int i = 0; i < 100; ++i) {
+        game.tick();
+    }
+    const long after = allocations;
+    CHECK(after == before);
+    CHECK(game.world().value(entity, 0, coins) == 10.0f - 3.0f * 101.0f);
+}

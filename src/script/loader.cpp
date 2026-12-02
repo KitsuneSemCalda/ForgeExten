@@ -135,6 +135,12 @@ void Loader::system(const sol::object &name_value,
         }
     }
     result.behavior = read_behavior(take(table, "run"), aliases, name + ".run");
+    if (!std::holds_alternative<content::MoveBehavior>(result.behavior)) {
+        // a system runs every tick, so set and add would depend on the tick
+        // rate; a state with `done` runs them once
+        fail(name + ".run: only move can run in a system; set and add run in "
+                    "a state with done");
+    }
     append(systems_, content.systems, std::move(result));
 }
 
@@ -244,6 +250,12 @@ void Loader::machine(const sol::object &name_value,
                 fail(what + ".done needs run");
             }
             state.done = state_id(done, what + ".done");
+        }
+        if (state.run &&
+            !std::holds_alternative<content::MoveBehavior>(*state.run) &&
+            !state.done) {
+            // without done the state would apply it again every tick
+            fail(what + ".run: set and add run once, so the state needs done");
         }
         if (const auto emit = take(body, "emit"); !is_nil(emit)) {
             const std::string where = what + ".emit";
@@ -745,8 +757,11 @@ void Loader::finish() {
     }
     const auto check_speed = [&](const content::Behavior &behavior,
                                  const std::string &user) {
-        const content::FieldRef speed =
-            std::get<content::MoveBehavior>(behavior).speed;
+        const auto *move = std::get_if<content::MoveBehavior>(&behavior);
+        if (move == nullptr) {
+            return; // only move has a speed
+        }
+        const content::FieldRef speed = move->speed;
         const auto check = [&](float value, const std::string &where) {
             if (!(value > 0.0f)) {
                 fail(where + ": speed used by " + user +

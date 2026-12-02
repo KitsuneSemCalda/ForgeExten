@@ -2,7 +2,7 @@
 
 - Date: 2026-11-29
 - Status: approved, implemented, tested and measured.
-- Extends ADR 0010. Amended by [ADR 0019](0019-same-tick-answers.md): conditions are also checked on entry, and the one-transition limit below is gone.
+- Extends ADR 0010. Amended by [ADR 0019](0019-same-tick-answers.md): conditions are also checked on entry, and the one-transition limit below is gone. Behaviors can now add and subtract ([ADR 0026](0026-set-and-add.md)), which lifts the last limit below.
 
 ## Decision
 

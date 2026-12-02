@@ -45,6 +45,19 @@ bool apply(ecs::World &world, ecs::Entity entity,
     return true;
 }
 
+// Set and add are finished the moment they are applied.
+bool apply(ecs::World &world, ecs::Entity entity,
+           const content::SetBehavior &set) {
+    at(world, entity, set.value) = at(world, entity, set.to);
+    return true;
+}
+
+bool apply(ecs::World &world, ecs::Entity entity,
+           const content::AddBehavior &add) {
+    at(world, entity, add.value) += at(world, entity, add.by);
+    return true;
+}
+
 bool holds(ecs::World &world, ecs::Entity entity,
            const content::Condition &condition) {
     const float value = at(world, entity, condition.value);

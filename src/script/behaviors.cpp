@@ -24,6 +24,12 @@ void open_behaviors(sol::state &lua) {
     behavior.set_function("move", [](sol::object arguments) {
         return read_call("move", arguments, {"value", "to", "speed"});
     });
+    behavior.set_function("set", [](sol::object arguments) {
+        return read_call("set", arguments, {"value", "to"});
+    });
+    behavior.set_function("add", [](sol::object arguments) {
+        return read_call("add", arguments, {"value", "by"});
+    });
 }
 
 content::FieldRef Loader::field_ref(const BehaviorCall &call,
@@ -59,7 +65,6 @@ content::FieldRef Loader::field_ref(const BehaviorCall &call,
     return {alias->second, *field};
 }
 
-// move is the only behavior so far.
 content::Behavior Loader::resolve(const BehaviorCall &call,
                                   const Aliases &aliases,
                                   const std::string &what) const {
@@ -67,6 +72,12 @@ content::Behavior Loader::resolve(const BehaviorCall &call,
         return field_ref(call, argument, content::FieldType::number, aliases,
                          what);
     };
+    if (call.kind == "set") {
+        return content::SetBehavior{ref("value"), ref("to")};
+    }
+    if (call.kind == "add") {
+        return content::AddBehavior{ref("value"), ref("by")};
+    }
     return content::MoveBehavior{ref("value"), ref("to"), ref("speed")};
 }
 

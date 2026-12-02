@@ -1,6 +1,6 @@
 ---
 name: forgeexten-behavior
-description: Handle a game rule that ForgeExten's Lua cannot express because no C++ behavior does it - specify the new generic behavior and implement it in the engine. Use when content needs something that state machines, rules and move cannot express.
+description: Handle a game rule that ForgeExten's Lua cannot express because no C++ behavior does it - specify the new generic behavior and implement it in the engine. Use when content needs something that state machines, rules, move, set and add cannot express.
 ---
 
 # A behavior the engine does not have
@@ -9,7 +9,7 @@ Lua only describes content. A new kind of action needs C++ in the engine reposit
 
 ## 1. Make sure it is needed
 
-Try composing machine states, `when`, `done`, `emit`, world rules and `move` first.
+Try composing machine states, `when`, `done`, `emit`, world rules, `move`, `set` and `add` first.
 
 ## 2. Specify it, then ask
 

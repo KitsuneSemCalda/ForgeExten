@@ -49,7 +49,17 @@ struct MoveBehavior {
     FieldRef value, to, speed;
 };
 
-using Behavior = std::variant<MoveBehavior>;
+// Copies `to` into `value`. Done at once, so a state that runs it needs `done`.
+struct SetBehavior {
+    FieldRef value, to;
+};
+
+// Adds `by`, which may be negative, to `value`. Done at once, like set.
+struct AddBehavior {
+    FieldRef value, by;
+};
+
+using Behavior = std::variant<MoveBehavior, SetBehavior, AddBehavior>;
 
 // Runs every tick.
 struct System {

@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions and the built-in move behavior. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions and the built-in move, set and add behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -212,6 +212,23 @@ Scene events that are due are applied first, and rules answer what waited. Then 
 | Behavior | Arguments | Effect |
 | --- | --- | --- |
 | `behavior.move { value, to, speed }` | three number fields, all required | Takes `value` toward `to` by `speed` per second. Finished when it arrives. `speed` must be greater than zero |
+| `behavior.set { value, to }` | two number fields, both required | Copies `to` into `value`. Finished at once |
+| `behavior.add { value, by }` | two number fields, both required | Adds `by`, which may be negative, to `value`. Finished at once |
+
+`set` and `add` run once, so they only go in a state `run`, and the state needs `done`. A system runs every tick and rejects them. There are no constants: the number goes in a field of its own, as with `when`. Each one takes its state and a tick, since `done` is followed in the same tick and the next state starts its `run` on the next tick. A state whose `when` holds on entry skips its `run`, so it does not apply them. Example, a purchase:
+
+```lua
+register.component("base:purse", { coins = 10, price = -3 })
+register.machine("base:buyer", {
+    with = { purse = "base:purse" },
+    initial = "pay",
+    states = {
+        pay = { run = behavior.add { value = "purse.coins", by = "purse.price" }, done = "bought" },
+        bought = { emit = "base:bought" },
+    },
+})
+register.entity("base:buyer", { components = { ["base:purse"] = {} }, machine = "base:buyer" })
+```
 
 ## Check the result
 
