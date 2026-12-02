@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cstring>
+#include <random>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace forgeexten::net {
@@ -35,7 +37,20 @@ struct Server::Impl {
         ecs::Entity entity{};
         enet_uint32 since = 0; // when the peer connected
         DeltaSender sender;
+        // while its entity is on the way to another zone: the ticket, and the
+        // zone it goes to
+        std::uint64_t leaving = 0;
+        std::uint32_t destination = 0;
     };
+
+    // A player that another process handed over and is to come: its entity.
+    struct Expected {
+        std::vector<std::uint8_t> state;
+        enet_uint32 since = 0;
+    };
+    // how long the process waits for a player that is on the way
+    static constexpr enet_uint32 ticket_ms = 10000;
+    static constexpr std::size_t max_expected = 1024;
 
     runtime::Game &game;
     ServerOptions options;
@@ -53,6 +68,11 @@ struct Server::Impl {
     std::vector<std::uint32_t> slot_of; // per entity index: its place in views
     Interest interest;
     Snapshot snapshot;
+    std::unique_ptr<Link> link;
+    std::uint32_t zone = 0;
+    std::unordered_map<std::uint64_t, Expected> expected; // by ticket
+    std::unordered_map<std::uint32_t, std::size_t> owner; // entity -> peer
+    std::random_device entropy; // the operating system's, for the tickets
 
     Impl(runtime::Game &g, const ServerOptions &o)
         : game(g), options(o), interest(g.world().capacity()) {}
@@ -100,8 +120,34 @@ struct Server::Impl {
         if (joined >= options.max_players) {
             return refuse(peer, Refusal::full);
         }
-        player.entity = game.spawn(game.content().controls->entity);
+        if (hello.ticket != 0) {
+            const auto found = expected.find(hello.ticket);
+            if (!link || found == expected.end()) {
+                return refuse(peer, Refusal::bad_ticket);
+            }
+            const auto made = game.import_entity(found->second.state);
+            expected.erase(found);
+            if (!made) {
+                spdlog::warn(
+                    "a player came with an entity that cannot be made: {}",
+                    made.error());
+                return refuse(peer, Refusal::bad_ticket);
+            }
+            player.entity = *made;
+            ++stats.handed_in;
+            // the content says where the player stands, in the new zone
+            if (const auto arrive = game.content().zones[zone].arrive) {
+                game.send(*arrive, player.entity);
+            }
+        } else {
+            // players start in the first zone
+            if (link && zone != 0) {
+                return refuse(peer, Refusal::no_entry);
+            }
+            player.entity = game.spawn(game.content().controls->entity);
+        }
         player.joined = true;
+        owner[player.entity.index] = peer->incomingPeerID;
         ++joined;
         player.sender.reset();
         const Welcome welcome{player.entity.index, game.now()};
@@ -145,6 +191,7 @@ struct Server::Impl {
     void on_gone(ENetPeer *peer) {
         Player &player = players[peer->incomingPeerID];
         if (player.joined) {
+            owner.erase(player.entity.index);
             // the entity may be gone already: the world has the last word
             if (game.world().destroy(player.entity)) {
                 spdlog::info("player {} left", player.entity.index);
@@ -154,7 +201,84 @@ struct Server::Impl {
         player = {};
     }
 
+    // The entity of a player that emitted an exit of the zone goes to the
+    // process of the zone it leads to, which is asked first; the player is told
+    // where to go when that process says yes.
+    void look_for_exits() {
+        const content::Zone &here = game.content().zones[zone];
+        for (const runtime::EmittedEvent &emitted : game.emitted()) {
+            const auto exit = std::ranges::find(
+                here.exits, emitted.event,
+                &std::pair<content::EventId, std::size_t>::first);
+            const auto who = owner.find(emitted.entity.index);
+            if (exit == here.exits.end() || who == owner.end()) {
+                continue;
+            }
+            Player &player = players[who->second];
+            if (!player.joined || player.leaving != 0 ||
+                player.entity != emitted.entity) {
+                continue;
+            }
+            const auto destination = static_cast<std::uint32_t>(exit->second);
+            // 64 bits from the system: a player is let in on this alone
+            std::uint64_t ticket = 0;
+            while (ticket == 0) {
+                ticket = (std::uint64_t{entropy()} << 32) | entropy();
+            }
+            const std::vector<std::uint8_t> state =
+                game.export_entity(player.entity);
+            if (!link->send(destination, ticket, state)) {
+                spdlog::warn("player {} cannot go to {}: not there",
+                             player.entity.index,
+                             game.content().zones[destination].name);
+                continue;
+            }
+            player.leaving = ticket;
+            player.destination = destination;
+        }
+    }
+
+    // What the process we handed an entity to said.
+    void on_result(std::uint64_t ticket, bool accepted) {
+        for (std::size_t p = 0; p < players.size(); ++p) {
+            Player &player = players[p];
+            if (!player.joined || player.leaving != ticket) {
+                continue;
+            }
+            const auto address = link->client_address(player.destination);
+            if (!accepted || !address) {
+                player.leaving = 0; // it stays where it is
+                return;
+            }
+            encode(Redirect{ticket, address->second, address->first}, bytes);
+            send(&host->peers[p], reliable_channel, ENET_PACKET_FLAG_RELIABLE);
+            // the entity is on the other side now, and nowhere here
+            owner.erase(player.entity.index);
+            game.world().destroy(player.entity).value();
+            spdlog::info("player {} went to {}", player.entity.index,
+                         game.content().zones[player.destination].name);
+            player.joined = false;
+            player.leaving = 0;
+            --joined;
+            ++stats.handed_out;
+            enet_peer_disconnect_later(&host->peers[p], 0);
+            return;
+        }
+    }
+
+    // Another process hands us an entity: it waits for its player.
+    bool on_handoff(std::uint64_t ticket, std::span<const std::uint8_t> state) {
+        if (expected.size() >= max_expected || expected.contains(ticket)) {
+            return false;
+        }
+        expected[ticket] = {{state.begin(), state.end()}, enet_time_get()};
+        return true;
+    }
+
     void poll() {
+        if (link) {
+            link->poll();
+        }
         ENetEvent event;
         for (int i = 0;
              i < max_events_per_poll && enet_host_service(host, &event, 0) > 0;
@@ -240,6 +364,13 @@ struct Server::Impl {
                 players[p] = {};
             }
         }
+        if (link) {
+            for (auto it = expected.begin(); it != expected.end();) {
+                it = now - it->second.since > ticket_ms ? expected.erase(it)
+                                                        : std::next(it);
+            }
+            look_for_exits();
+        }
         const unsigned shares = std::max(options.snapshot_every, 1u);
         send_snapshots(ticks_since, shares);
         ticks_since = (ticks_since + 1) % shares;
@@ -285,10 +416,47 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
     impl.views.reserve(game.world().capacity());
     impl.snapshot.pieces.reserve(max_pieces);
     impl.bytes.reserve(1 + 8 + 1 + max_pieces * 20);
+    if (options.zone) {
+        const auto &zones = game.content().zones;
+        if (options.zone->zone >= zones.size()) {
+            throw std::runtime_error("this process has no such zone");
+        }
+        impl.zone = options.zone->zone;
+        LinkOptions link;
+        link.port = options.zone->link_port;
+        link.any = options.zone->link_any;
+        link.key = options.zone->key;
+        link.zone = impl.zone;
+        link.content = impl.fingerprint_;
+        Impl *self = &impl;
+        impl.link = std::make_unique<Link>(
+            link,
+            [self](std::uint64_t ticket, std::span<const std::uint8_t> state) {
+                return self->on_handoff(ticket, state);
+            },
+            [self](std::uint64_t ticket, bool accepted) {
+                self->on_result(ticket, accepted);
+            });
+        for (const LinkPeer &peer : options.zone->peers) {
+            impl.link->add_peer(peer);
+        }
+    }
     spdlog::info("server on port {}", impl.port);
 }
 
 Server::~Server() = default;
+
+std::uint16_t Server::link_port() const {
+    return impl_->link ? impl_->link->port() : 0;
+}
+void Server::add_peer(const LinkPeer &peer) {
+    if (impl_->link) {
+        impl_->link->add_peer(peer);
+    }
+}
+bool Server::linked(std::uint32_t zone) const {
+    return impl_->link && impl_->link->ready(zone);
+}
 
 std::uint16_t Server::port() const { return impl_->port; }
 std::size_t Server::players() const { return impl_->joined; }

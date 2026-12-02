@@ -131,6 +131,19 @@ class Game {
     std::expected<void, std::string>
     restore(std::span<const std::uint8_t> bytes);
 
+    // One entity as bytes, to be made again, in this game or in another one of
+    // the same content, by import_entity(): its type, the values of its
+    // components and its state. Its id is not kept, and neither are the events
+    // it was waiting for.
+    std::vector<std::uint8_t> export_entity(ecs::Entity entity);
+
+    // Makes an entity from export_entity() bytes, as spawn() would, with a new
+    // id and generation (engine:self is set again) and the state and values it
+    // had. Nothing is emitted for the state it is put in. The text says what is
+    // wrong with `bytes`, and then nothing was made.
+    std::expected<ecs::Entity, std::string>
+    import_entity(std::span<const std::uint8_t> bytes);
+
     // Advances one fixed step: sends the scene events that are due, answers the
     // events that wait, runs the current states, answers what they emitted,
     // runs the systems, and last creates and destroys entities.

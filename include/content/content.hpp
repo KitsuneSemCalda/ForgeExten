@@ -273,6 +273,18 @@ struct Camera {
     float range;
 };
 
+// A part of the world that one process runs: the scene it starts with, the
+// zones a player can go to from it, and what takes it there. A player whose
+// entity emits an event of `exits` goes to that zone; there it is sent
+// `arrive`, if there is one, so that the content can say where it stands.
+struct Zone {
+    std::string name;
+    std::size_t scene;                  // index into Content::scenes
+    std::vector<std::size_t> neighbors; // indices into Content::zones
+    std::vector<std::pair<EventId, std::size_t>> exits; // event, zone
+    std::optional<EventId> arrive;
+};
+
 constexpr std::size_t max_hud_lines = 8;
 
 // Lines of text in a corner of the window about the first entity, by index, of
@@ -331,6 +343,7 @@ struct Content {
     std::optional<Controls> controls;
     std::optional<Camera> camera;
     std::optional<Hud> hud;
+    std::vector<Zone> zones;
     std::vector<Contact> contacts;
     std::vector<Role> roles;
 };

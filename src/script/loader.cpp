@@ -306,6 +306,129 @@ void Loader::machine(const sol::object &name_value,
     append(machines_, content.machines, std::move(result));
 }
 
+void Loader::zone(const sol::object &name_value,
+                  const sol::object &definition) {
+    content::Zone result;
+    result.name = new_name(zones_, name_value, "zone name");
+    const std::string &name = result.name;
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"scene", "neighbors", "exits", "arrive"});
+    const std::string scene =
+        read_string(take(table, "scene"), name + ".scene");
+    const auto scene_index = position_of(scenes_, scene);
+    if (!scene_index) {
+        fail(name + ".scene: unknown scene '" + scene + "'");
+    }
+    result.scene = *scene_index;
+    ZoneLinks links;
+    if (const auto neighbors = take(table, "neighbors"); !is_nil(neighbors)) {
+        for (const auto &item : read_list(neighbors, name + ".neighbors")) {
+            links.neighbors.push_back(read_string(item, name + ".neighbors"));
+        }
+    }
+    if (const auto exits = take(table, "exits"); !is_nil(exits)) {
+        for (const auto &[event, to] : read_table(exits, name + ".exits")) {
+            links.exits.emplace_back(event,
+                                     read_string(to, name + ".exits." + event));
+        }
+    }
+    if (const auto arrive = take(table, "arrive"); !is_nil(arrive)) {
+        result.arrive = event_id(read_name(arrive, name + ".arrive"));
+    }
+    // the zones they name may not be registered yet: check_zones() resolves
+    zone_links_.push_back(std::move(links));
+    append(zones_, content.zones, std::move(result));
+}
+
+void Loader::check_zones() {
+    std::vector<char> used(content.scenes.size(), 0);
+    for (std::size_t z = 0; z < content.zones.size(); ++z) {
+        content::Zone &zone = content.zones[z];
+        const ZoneLinks &links = zone_links_[z];
+        if (used[zone.scene] != 0) {
+            fail(zone.name + ".scene: another zone starts with the scene '" +
+                 content.scenes[zone.scene].name + "'");
+        }
+        used[zone.scene] = 1;
+        const auto find = [&](const std::string &target, const char *what) {
+            const auto index = position_of(zones_, target);
+            if (!index) {
+                fail(zone.name + "." + what + ": unknown zone '" + target +
+                     "'");
+            }
+            if (*index == z) {
+                fail(zone.name + "." + what +
+                     ": a zone is not its own neighbor");
+            }
+            return std::size_t{*index};
+        };
+        for (const std::string &neighbor : links.neighbors) {
+            const std::size_t index = find(neighbor, "neighbors");
+            if (std::ranges::find(zone.neighbors, index) !=
+                zone.neighbors.end()) {
+                fail(zone.name + ".neighbors: '" + neighbor + "' twice");
+            }
+            zone.neighbors.push_back(index);
+        }
+        for (const auto &[event, target] : links.exits) {
+            const std::size_t index = find(target, "exits");
+            if (std::ranges::find(zone.neighbors, index) ==
+                zone.neighbors.end()) {
+                fail(zone.name + ".exits: '" + target + "' is not a neighbor");
+            }
+            const content::EventId id = event_id(event);
+            for (const auto &[have, to] : zone.exits) {
+                if (have == id) {
+                    fail(zone.name + ".exits: '" + event + "' twice");
+                }
+            }
+            zone.exits.emplace_back(id, index);
+        }
+    }
+    // an exit is an event that a player's entity emits
+    if (!content.zones.empty() && !content.controls) {
+        fail("zones need register.controls, to know who is a player");
+    }
+    if (content.controls) {
+        const content::EntityType &player =
+            content.entities[content.controls->entity];
+        for (const content::Zone &zone : content.zones) {
+            for (const auto &[event, to] : zone.exits) {
+                const bool emitted =
+                    player.machine &&
+                    std::ranges::any_of(
+                        content.machines[*player.machine].states,
+                        [&](const content::State &state) {
+                            return state.emit == event;
+                        });
+                if (!emitted) {
+                    fail(zone.name +
+                         ".exits: the player's entity never emits '" +
+                         content.events[event] + "'");
+                }
+            }
+            if (zone.arrive) {
+                const bool heard =
+                    player.machine &&
+                    std::ranges::any_of(
+                        content.machines[*player.machine].states,
+                        [&](const content::State &state) {
+                            return std::ranges::any_of(
+                                state.transitions,
+                                [&](const content::Transition &t) {
+                                    return t.on == *zone.arrive;
+                                });
+                        });
+                if (!heard) {
+                    fail(zone.name +
+                         ".arrive: the player's entity does not hear '" +
+                         content.events[*zone.arrive] + "'");
+                }
+            }
+        }
+    }
+}
+
 void Loader::hud(const sol::object &name_value, const sol::object &definition) {
     const std::string name = read_name(name_value, "hud name");
     if (package != nullptr && namespace_of(name) != package->name) {
@@ -1091,6 +1214,7 @@ void Loader::check_reach() {
 }
 
 void Loader::finish() {
+    check_zones();
     if (content.hud) {
         const std::uint32_t machine =
             *content.entities[content.hud->entity].machine;

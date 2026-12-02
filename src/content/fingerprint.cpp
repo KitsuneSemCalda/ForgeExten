@@ -29,6 +29,10 @@ std::uint32_t fingerprint(const content::Content &content) {
     for (const std::string &event : content.events) {
         add(event);
     }
+    for (const content::Zone &zone : content.zones) {
+        add(zone.name);
+        add(content.scenes[zone.scene].name);
+    }
     if (content.controls) {
         add(content.controls->name);
         for (const auto &[key, events] : content.controls->keys) {

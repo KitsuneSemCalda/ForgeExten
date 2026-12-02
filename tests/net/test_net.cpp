@@ -95,11 +95,12 @@ struct Rig {
 TEST_CASE("messages come back the way they went") {
     std::vector<std::uint8_t> bytes;
     net::Hello hello;
-    net::encode(net::Hello{1, 0xdeadbeef}, bytes);
+    net::encode(net::Hello{1, 0xdeadbeef, 0x0123456789abcdefull}, bytes);
     CHECK(net::kind_of(bytes) == net::Kind::hello);
     REQUIRE(net::decode(bytes, hello));
     CHECK(hello.version == 1);
     CHECK(hello.content == 0xdeadbeef);
+    CHECK(hello.ticket == 0x0123456789abcdefull);
 
     net::Welcome welcome;
     net::encode(net::Welcome{77, 123456789012ull}, bytes);

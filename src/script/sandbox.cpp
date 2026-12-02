@@ -50,6 +50,7 @@ void open_api(sol::state &lua, Loader &loader) {
     bind("contact", &Loader::contact);
     bind("camera", &Loader::camera);
     bind("hud", &Loader::hud);
+    bind("zone", &Loader::zone);
     bind("role", &Loader::role);
     api.set_function(
         "activity",

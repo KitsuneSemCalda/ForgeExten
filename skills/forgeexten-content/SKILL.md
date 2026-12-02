@@ -202,11 +202,13 @@ register.machine("demo:walker_logic", {
     with = { pos = "engine:position", walk = "demo:walk" },
     initial = "idle",
     states = {
-        idle = { on = { ["demo:w_down"] = "forward" } },
+        idle = { on = { ["demo:w_down"] = "forward", ["demo:e_down"] = "climbing" } },
         forward = {
             run = behavior.step { value = "pos.z", by = "walk.forward", speed = "walk.speed" },
             on = { ["demo:w_up"] = "idle" },
         },
+        -- the exit of a zone: the entity of the player emits it (see Zones)
+        climbing = { emit = "demo:go_up", on = { ["demo:arrived"] = "idle" } },
     },
 })
 register.entity("demo:walker", {
@@ -215,7 +217,7 @@ register.entity("demo:walker", {
 })
 register.controls("demo:keys", {
     entity = "demo:walker",
-    keys = { w = { down = "demo:w_down", up = "demo:w_up" } },
+    keys = { w = { down = "demo:w_down", up = "demo:w_up" }, e = { down = "demo:e_down" } },
 })
 ```
 
@@ -277,6 +279,22 @@ register.hud("demo:hud", { entity = "demo:walker", lines = { "Step: {speed}", "P
 
 - The letters are Latin-1 (accents of Portuguese, French, Spanish and so on); any other character shows as `?`. Write the text in UTF-8.
 - The font is Liberation Sans, under the SIL Open Font License. `ForgeExten licenses` prints the notice that goes with the executable.
+
+## Zones
+
+`register.zone(name, { scene, neighbors, exits, arrive })` divides the world in parts that one process each runs (`ForgeExten serve --zone name`, see the `forgeexten-game` skill). `scene` is the scene the zone starts with (one zone for each scene); `neighbors` are the zones a player can go to; `exits` maps an event to a neighbor; `arrive` is an event the player's entity is sent when it comes into the zone. Needs `register.controls`. The first zone registered is where new players start.
+
+```lua
+register.zone("demo:ground", { scene = "demo:start", neighbors = { "demo:upper" },
+    exits = { ["demo:go_up"] = "demo:upper" } })
+register.zone("demo:upper", { scene = "demo:field", neighbors = { "demo:ground" },
+    arrive = "demo:arrived" })
+```
+
+- When the entity of a player emits an exit (the `climbing` state above), the process asks the one of the other zone to take it, and the player is told where to go. Its type, state and values go with it (not its id: it gets a new one, and ids kept in fields go stale, which the generation catches).
+- The entity is put in the state it had, without emitting it. `arrive` is how the content moves it or changes its state: the entity must hear it, or the boot fails. The same for an exit: the entity must emit it.
+- Each process has its own world: entities of other zones are not seen, and events do not cross.
+- A player that cannot be handed over (the other process is not there or said no) stays where it is.
 
 ## Messages
 

@@ -1,13 +1,25 @@
 #pragma once
 
+#include "net/link.hpp"
 #include "net/protocol.hpp"
 #include "runtime/game.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace forgeexten::net {
+
+// The server is one process of a world that is divided in zones (ADR 0037).
+struct ZoneOptions {
+    std::uint32_t zone = 0; // the zone this process runs: an index into zones
+    std::uint16_t link_port = 0; // where the other processes connect
+    bool link_any = false;       // from the network, and not only this machine
+    std::uint64_t key = 0;       // shared by the processes of the world
+    std::vector<LinkPeer> peers; // the others, which can also be added later
+};
 
 struct ServerOptions {
     // Where to listen. 0 asks for any free port; port() says which.
@@ -20,6 +32,9 @@ struct ServerOptions {
     // Each player gets a snapshot every this many ticks, and one share of the
     // players is told on each tick.
     unsigned snapshot_every = 3;
+    // Set when the content has zones and this is one of the processes. The
+    // game must have been loaded with the scene of that zone.
+    std::optional<ZoneOptions> zone;
 };
 
 // The server of a game: it runs the world and tells each player what is near
@@ -39,17 +54,27 @@ class Server {
     // How many packets were not messages of ours, since the start.
     std::uint64_t malformed() const;
 
-    // What was sent as snapshots since the start.
+    // What was sent as snapshots since the start, and the players that went
+    // to another zone and came from one.
     struct Stats {
         std::uint64_t snapshots = 0; // whole
         std::uint64_t deltas = 0;
         std::uint64_t bytes = 0; // of both
+        std::uint64_t handed_out = 0;
+        std::uint64_t handed_in = 0;
     };
     Stats stats() const;
 
     // Takes what has arrived: players that join, leave or press keys. Call it
     // between ticks.
     void poll();
+
+    // The port the other processes of the world connect to, another process of
+    // it to connect to, and whether a process of a zone is connected. Only
+    // with ServerOptions::zone.
+    std::uint16_t link_port() const;
+    void add_peer(const LinkPeer &peer);
+    bool linked(std::uint32_t zone) const;
 
     // Sends the snapshots that are due. Call it after each tick.
     void after_tick();

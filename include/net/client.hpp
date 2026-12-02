@@ -33,6 +33,9 @@ class Client {
     // The entity of this player, once joined.
     std::uint32_t self() const;
 
+    // How many times a server sent it on to another process (ADR 0037).
+    std::uint32_t hops() const;
+
     // The newest snapshot that arrived: older ones are dropped.
     const Snapshot &snapshot() const;
 

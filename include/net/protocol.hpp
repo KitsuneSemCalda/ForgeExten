@@ -13,7 +13,7 @@
 
 namespace forgeexten::net {
 
-constexpr std::uint8_t protocol_version = 1;
+constexpr std::uint8_t protocol_version = 2;
 
 // The most things one snapshot tells about, so that it fits in one packet.
 constexpr std::size_t max_pieces = 64;
@@ -26,17 +26,60 @@ enum class Kind : std::uint8_t {
     snapshot = 5, // server to client: everything near
     delta = 6,    // server to client: what changed since a snapshot of ours
     ack = 7,      // client to server: the newest snapshot it has
+    redirect = 8, // server to client: go on in another process
+    // between servers
+    link_hello = 9,  // who I am, and the key
+    handoff = 10,    // a player's entity is coming to you
+    handoff_ok = 11, // yes, it can come
+    handoff_no = 12, // no
 };
 
 enum class Refusal : std::uint8_t {
     wrong_version = 1,
     wrong_content = 2,
     full = 3,
+    bad_ticket = 4, // no player is expected with that ticket
+    no_entry = 5,   // players start in another zone
 };
 
 struct Hello {
     std::uint8_t version = protocol_version;
-    std::uint32_t content = 0; // fingerprint()
+    std::uint32_t content = 0; // content::fingerprint()
+    // From a redirect: the player that the server was told to expect. 0: a new
+    // player, who starts in the entry zone.
+    std::uint64_t ticket = 0;
+};
+
+// Go on in another process: connect to `host`:`port` and say hello with the
+// ticket. The host is text of at most max_host bytes.
+constexpr std::size_t max_host = 64;
+struct Redirect {
+    std::uint64_t ticket = 0;
+    std::uint16_t port = 0;
+    std::string host;
+};
+
+// The first thing one server says to another. `key` is the secret that the
+// servers of one world share; `zone` is the index of the sender's zone.
+struct LinkHello {
+    std::uint8_t version = protocol_version;
+    std::uint32_t content = 0;
+    std::uint64_t key = 0;
+    std::uint32_t zone = 0;
+};
+
+// A player's entity (`state` is Game::export_entity) is coming to `zone`.
+constexpr std::size_t max_state = 2048;
+struct Handoff {
+    std::uint64_t ticket = 0;
+    std::uint32_t zone = 0; // the zone it goes to
+    std::vector<std::uint8_t> state;
+};
+
+// The answer, with the same ticket, to a handoff.
+struct HandoffAnswer {
+    std::uint64_t ticket = 0;
+    bool accepted = false;
 };
 
 struct Welcome {
@@ -87,6 +130,10 @@ void encode(const Welcome &message, std::vector<std::uint8_t> &out);
 void encode(Refusal reason, std::vector<std::uint8_t> &out);
 void encode(const KeyEvent &message, std::vector<std::uint8_t> &out);
 void encode(const Snapshot &message, std::vector<std::uint8_t> &out);
+void encode(const Redirect &message, std::vector<std::uint8_t> &out);
+void encode(const LinkHello &message, std::vector<std::uint8_t> &out);
+void encode(const Handoff &message, std::vector<std::uint8_t> &out);
+void encode(const HandoffAnswer &message, std::vector<std::uint8_t> &out);
 void encode(const Delta &message, std::vector<std::uint8_t> &out);
 void encode(const Ack &message, std::vector<std::uint8_t> &out);
 
@@ -96,6 +143,11 @@ bool decode(std::span<const std::uint8_t> bytes, Refusal &out);
 bool decode(std::span<const std::uint8_t> bytes, KeyEvent &out);
 // `out.pieces` keeps its capacity: reserve max_pieces and nothing allocates.
 bool decode(std::span<const std::uint8_t> bytes, Snapshot &out);
+bool decode(std::span<const std::uint8_t> bytes, Redirect &out);
+bool decode(std::span<const std::uint8_t> bytes, LinkHello &out);
+bool decode(std::span<const std::uint8_t> bytes, Handoff &out);
+// Answers are of kind handoff_ok or handoff_no.
+bool decode(std::span<const std::uint8_t> bytes, HandoffAnswer &out);
 bool decode(std::span<const std::uint8_t> bytes, Delta &out);
 bool decode(std::span<const std::uint8_t> bytes, Ack &out);
 

@@ -63,7 +63,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::ack)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::handoff_no)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -74,6 +74,7 @@ void encode(const Hello &message, std::vector<std::uint8_t> &out) {
     put(out, static_cast<std::uint8_t>(Kind::hello), 1);
     put(out, message.version, 1);
     put(out, message.content, 4);
+    put(out, message.ticket, 8);
 }
 
 void encode(const Welcome &message, std::vector<std::uint8_t> &out) {
@@ -163,6 +164,128 @@ void encode(const Ack &message, std::vector<std::uint8_t> &out) {
     put(out, message.tick, 8);
 }
 
+void encode(const Redirect &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::redirect), 1);
+    put(out, message.ticket, 8);
+    put(out, message.port, 2);
+    const std::size_t length = std::min(message.host.size(), max_host);
+    put(out, length, 1);
+    out.insert(out.end(), message.host.begin(), message.host.begin() + length);
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Redirect &out) {
+    constexpr std::size_t head = 1 + 8 + 2 + 1;
+    if (bytes.size() < head ||
+        bytes[0] != static_cast<std::uint8_t>(Kind::redirect)) {
+        return false;
+    }
+    const std::size_t length = bytes[11];
+    if (length == 0 || length > max_host || bytes.size() != head + length) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(1);
+    const std::uint64_t ticket = reader.get(8);
+    const auto port = static_cast<std::uint16_t>(reader.get(2));
+    reader.get(1);
+    std::string host;
+    for (std::size_t i = 0; i < length; ++i) {
+        const char c = static_cast<char>(reader.get(1));
+        // a name or an address: no spaces, controls, or anything that could be
+        // taken for more than a host
+        const bool good = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+                          c == '_';
+        if (!good) {
+            return false;
+        }
+        host.push_back(c);
+    }
+    if (port == 0 || ticket == 0) {
+        return false;
+    }
+    out.ticket = ticket;
+    out.port = port;
+    out.host = std::move(host);
+    return true;
+}
+
+void encode(const LinkHello &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::link_hello), 1);
+    put(out, message.version, 1);
+    put(out, message.content, 4);
+    put(out, message.key, 8);
+    put(out, message.zone, 4);
+}
+
+bool decode(std::span<const std::uint8_t> bytes, LinkHello &out) {
+    auto reader = open(bytes, Kind::link_hello, 17);
+    if (!reader) {
+        return false;
+    }
+    out.version = static_cast<std::uint8_t>(reader->get(1));
+    out.content = static_cast<std::uint32_t>(reader->get(4));
+    out.key = reader->get(8);
+    out.zone = static_cast<std::uint32_t>(reader->get(4));
+    return true;
+}
+
+void encode(const Handoff &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::handoff), 1);
+    put(out, message.ticket, 8);
+    put(out, message.zone, 4);
+    const std::size_t length = std::min(message.state.size(), max_state);
+    put(out, length, 2);
+    out.insert(out.end(), message.state.begin(),
+               message.state.begin() + length);
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Handoff &out) {
+    constexpr std::size_t head = 1 + 8 + 4 + 2;
+    if (bytes.size() < head ||
+        bytes[0] != static_cast<std::uint8_t>(Kind::handoff)) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(1);
+    const std::uint64_t ticket = reader.get(8);
+    const auto zone = static_cast<std::uint32_t>(reader.get(4));
+    const std::size_t length = reader.get(2);
+    if (ticket == 0 || length == 0 || length > max_state ||
+        bytes.size() != head + length) {
+        return false;
+    }
+    out.ticket = ticket;
+    out.zone = zone;
+    out.state.assign(bytes.begin() + head, bytes.end());
+    return true;
+}
+
+void encode(const HandoffAnswer &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out,
+        static_cast<std::uint8_t>(message.accepted ? Kind::handoff_ok
+                                                   : Kind::handoff_no),
+        1);
+    put(out, message.ticket, 8);
+}
+
+bool decode(std::span<const std::uint8_t> bytes, HandoffAnswer &out) {
+    if (bytes.size() != 9 ||
+        (bytes[0] != static_cast<std::uint8_t>(Kind::handoff_ok) &&
+         bytes[0] != static_cast<std::uint8_t>(Kind::handoff_no))) {
+        return false;
+    }
+    Reader reader(bytes);
+    const auto kind = static_cast<std::uint8_t>(reader.get(1));
+    out.accepted = kind == static_cast<std::uint8_t>(Kind::handoff_ok);
+    out.ticket = reader.get(8);
+    return out.ticket != 0;
+}
+
 bool decode(std::span<const std::uint8_t> bytes, Ack &out) {
     auto reader = open(bytes, Kind::ack, 8);
     if (!reader) {
@@ -211,12 +334,13 @@ bool decode(std::span<const std::uint8_t> bytes, Delta &out) {
 }
 
 bool decode(std::span<const std::uint8_t> bytes, Hello &out) {
-    auto reader = open(bytes, Kind::hello, 5);
+    auto reader = open(bytes, Kind::hello, 13);
     if (!reader) {
         return false;
     }
     out.version = static_cast<std::uint8_t>(reader->get(1));
     out.content = static_cast<std::uint32_t>(reader->get(4));
+    out.ticket = reader->get(8);
     return true;
 }
 
@@ -236,7 +360,7 @@ bool decode(std::span<const std::uint8_t> bytes, Refusal &out) {
         return false;
     }
     const auto reason = static_cast<std::uint8_t>(reader->get(1));
-    if (reason < 1 || reason > static_cast<std::uint8_t>(Refusal::full)) {
+    if (reason < 1 || reason > static_cast<std::uint8_t>(Refusal::no_entry)) {
         return false;
     }
     out = static_cast<Refusal>(reason);

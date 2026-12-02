@@ -168,6 +168,81 @@ std::vector<std::uint8_t> Game::save() {
     return out;
 }
 
+std::vector<std::uint8_t> Game::export_entity(ecs::Entity entity) {
+    VERIFY(world_.alive(entity));
+    const std::uint32_t type_index = names_[entity.index].type;
+    const content::EntityType &type = content_.entities[type_index];
+    std::vector<std::uint8_t> out;
+    out.push_back('E');
+    put(out, format_version, 1);
+    put(out, type_index, 4);
+    for (const content::ComponentValues &entry : type.components) {
+        const std::size_t fields =
+            content_.components[entry.component].fields.size();
+        for (std::size_t f = 0; f < fields; ++f) {
+            put_float(out, world_.value(entity, entry.component, f));
+        }
+    }
+    if (type.machine) {
+        put_float(out, world_.value(entity, state_component(*type.machine), 0));
+    }
+    return out;
+}
+
+std::expected<ecs::Entity, std::string>
+Game::import_entity(std::span<const std::uint8_t> bytes) {
+    const auto fail = [](const char *why) {
+        return std::unexpected(std::string(why));
+    };
+    Reader in(bytes);
+    if (in.get(1) != 'E' || in.get(1) != format_version) {
+        return fail("not an entity of this version");
+    }
+    const std::uint64_t type_index = in.get(4);
+    if (in.bad || type_index >= content_.entities.size()) {
+        return fail("an entity of a type that does not exist");
+    }
+    const content::EntityType &type = content_.entities[type_index];
+    std::vector<float> values;
+    for (const content::ComponentValues &entry : type.components) {
+        const std::size_t fields =
+            content_.components[entry.component].fields.size();
+        for (std::size_t f = 0; f < fields; ++f) {
+            values.push_back(in.get_float());
+        }
+    }
+    float state = 0.0f;
+    if (type.machine) {
+        state = in.get_float();
+        const std::size_t states =
+            content_.machines[*type.machine].states.size();
+        if (!(state >= 0.0f) || state >= static_cast<float>(states) ||
+            state != std::floor(state)) {
+            return fail("an entity in a state that does not exist");
+        }
+    }
+    if (in.bad || !in.done()) {
+        return fail("an entity that is cut short or has more than it should");
+    }
+    const ecs::Entity entity = spawn(type_index);
+    std::size_t at = 0;
+    for (const content::ComponentValues &entry : type.components) {
+        const std::size_t fields =
+            content_.components[entry.component].fields.size();
+        // the new entity has its own id and generation
+        const bool own = self_ && entry.component == *self_;
+        for (std::size_t f = 0; f < fields; ++f, ++at) {
+            if (!own) {
+                world_.value(entity, entry.component, f) = values[at];
+            }
+        }
+    }
+    if (type.machine) {
+        world_.value(entity, state_component(*type.machine), 0) = state;
+    }
+    return entity;
+}
+
 std::expected<void, std::string>
 Game::restore(std::span<const std::uint8_t> bytes) {
     const auto fail = [](const char *why) -> std::expected<void, std::string> {

@@ -297,3 +297,84 @@ TEST_CASE("a saved game cannot ask for more than it has") {
     runtime::Game copy = fresh();
     CHECK_FALSE(copy.restore(bytes).has_value());
 }
+
+TEST_CASE("an entity goes out of one game and into another, as it was") {
+    runtime::Game from(script::load_packages("tests/fixtures/arena/packages"),
+                       8);
+    runtime::Game to(script::load_packages("tests/fixtures/arena/packages"), 8);
+    from.load(0);
+    to.load(0);
+    const auto walker =
+        content::find_named(from.content().entities, "arena:walker").value();
+    const ecs::Entity player = from.spawn(walker);
+    from.press(content::Key::w, true, player);
+    for (int i = 0; i < 30; ++i) {
+        from.tick();
+    }
+    const auto bytes = from.export_entity(player);
+    const auto made = to.import_entity(bytes);
+    REQUIRE(made.has_value());
+    // another game, so another id; the type, state and values are the same
+    const auto &components = from.content().components;
+    const auto position =
+        content::find_named(components, "engine:position").value();
+    const auto self = content::find_named(components, "engine:self");
+    CHECK(to.state(*made) == from.state(player));
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        CHECK(to.world().value(*made, position, axis) ==
+              from.world().value(player, position, axis));
+    }
+    CHECK(to.name(*made) == "arena:walker");
+    (void)self;
+    // it goes on walking there, as it would have here
+    for (int i = 0; i < 30; ++i) {
+        from.tick();
+        to.tick();
+    }
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        CHECK(to.world().value(*made, position, axis) ==
+              from.world().value(player, position, axis));
+    }
+}
+
+TEST_CASE("an entity that is not one is refused and nothing is made") {
+    runtime::Game game(script::load_packages("tests/fixtures/arena/packages"),
+                       8);
+    game.load(0);
+    const auto walker =
+        content::find_named(game.content().entities, "arena:walker").value();
+    const ecs::Entity player = game.spawn(walker);
+    const auto good = game.export_entity(player);
+    CHECK_FALSE(game.import_entity({}).has_value());
+    auto longer = good;
+    longer.push_back(0);
+    CHECK_FALSE(game.import_entity(longer).has_value());
+    for (std::size_t length = 0; length < good.size(); ++length) {
+        CHECK_FALSE(game.import_entity(
+                            std::span<const std::uint8_t>(good).first(length))
+                        .has_value());
+    }
+    auto bad_type = good;
+    bad_type[5] = 0x7f;
+    CHECK_FALSE(game.import_entity(bad_type).has_value());
+    // a state that does not exist: the last four bytes are the state
+    auto bad_state = good;
+    bad_state[bad_state.size() - 1] = 0x40;
+    CHECK_FALSE(game.import_entity(bad_state).has_value());
+    std::mt19937 random(3);
+    std::size_t made = 0;
+    for (int round = 0; round < 2000; ++round) {
+        auto damaged = good;
+        damaged[random() % damaged.size()] =
+            static_cast<std::uint8_t>(random());
+        if (game.import_entity(damaged).has_value()) {
+            ++made;
+            game.tick(); // and what was made can run
+        }
+    }
+    CHECK(made < 2000);
+    // refused ones made nothing: 1 scene entity, the player, and those made
+    std::vector<runtime::EntityView> views;
+    game.snapshot(views);
+    CHECK(views.size() == 2 + made);
+}

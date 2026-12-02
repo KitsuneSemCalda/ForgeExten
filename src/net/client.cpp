@@ -26,6 +26,8 @@ struct Client::Impl {
     std::uint32_t self = 0;
     std::uint32_t fingerprint_ = 0;
     DeltaReceiver receiver;
+    std::uint64_t ticket = 0; // from a redirect, until the new server answers
+    std::uint32_t hops = 0;
     std::vector<std::uint8_t> bytes;
 
     ~Impl() {
@@ -49,10 +51,35 @@ struct Client::Impl {
     void on_receive(std::span<const std::uint8_t> message) {
         Welcome welcome;
         Refusal reason;
+        Redirect redirect;
         switch (kind_of(message).value_or(Kind::hello)) {
+        case Kind::redirect:
+            // the server we are in hands us to another: go there with the
+            // ticket
+            if (state == State::joined && decode(message, redirect)) {
+                ENetAddress address;
+                enet_peer_disconnect_now(peer, 0);
+                if (enet_address_set_host(&address, redirect.host.c_str()) !=
+                    0) {
+                    state = State::lost;
+                    break;
+                }
+                address.port = redirect.port;
+                peer = enet_host_connect(host, &address, 2, 0);
+                if (peer == nullptr) {
+                    state = State::lost;
+                    break;
+                }
+                ticket = redirect.ticket;
+                state = State::connecting;
+                receiver = DeltaReceiver(); // another world, another ticks
+                ++hops;
+            }
+            break;
         case Kind::welcome:
             if (state == State::connecting && decode(message, welcome)) {
                 self = welcome.id;
+                ticket = 0;
                 state = State::joined;
             }
             break;
@@ -86,7 +113,7 @@ struct Client::Impl {
              ++i) {
             switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT:
-                encode(Hello{protocol_version, fingerprint_}, bytes);
+                encode(Hello{protocol_version, fingerprint_, ticket}, bytes);
                 send(reliable_channel, ENET_PACKET_FLAG_RELIABLE);
                 break;
             case ENET_EVENT_TYPE_RECEIVE:
@@ -134,6 +161,7 @@ Client::~Client() = default;
 Client::State Client::state() const { return impl_->state; }
 std::optional<Refusal> Client::refusal() const { return impl_->refusal; }
 std::uint32_t Client::self() const { return impl_->self; }
+std::uint32_t Client::hops() const { return impl_->hops; }
 const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
 void Client::poll() { impl_->poll(); }
 

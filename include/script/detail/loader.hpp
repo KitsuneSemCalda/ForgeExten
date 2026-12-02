@@ -54,6 +54,9 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    // A part of the world that one process runs.
+    void zone(const sol::object &name_value, const sol::object &definition);
+
     // The lines of text about an entity that the window shows.
     void hud(const sol::object &name_value, const sol::object &definition);
 
@@ -73,7 +76,16 @@ class Loader {
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_, texts_, messages_, activities_, roles_, contacts_;
+        events_, models_, texts_, messages_, activities_, roles_, contacts_,
+        zones_;
+    // the neighbors and exits of each zone, by name until all are registered
+    struct ZoneLinks {
+        std::vector<std::string> neighbors;
+        std::vector<std::pair<std::string, std::string>> exits; // event, zone
+    };
+    std::vector<ZoneLinks> zone_links_;
+    // The names of zones have been given a place, and are checked.
+    void check_zones();
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
