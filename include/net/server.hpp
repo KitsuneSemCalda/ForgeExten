@@ -17,7 +17,8 @@ struct ServerOptions {
     std::size_t max_players = 64;
     // Entities farther than this from a player are not told to it.
     float interest_radius = 60.0f;
-    // A snapshot goes out every this many ticks.
+    // Each player gets a snapshot every this many ticks, and one share of the
+    // players is told on each tick.
     unsigned snapshot_every = 3;
 };
 

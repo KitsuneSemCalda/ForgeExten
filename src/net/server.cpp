@@ -1,5 +1,7 @@
 #include "net/server.hpp"
 
+#include "net/interest.hpp"
+
 #include <enet/enet.h>
 #include <spdlog/spdlog.h>
 
@@ -45,10 +47,11 @@ struct Server::Impl {
     std::vector<std::uint8_t> bytes;
     std::vector<runtime::EntityView> views;
     std::vector<std::uint32_t> slot_of; // per entity index: its place in views
-    std::vector<std::pair<float, std::uint32_t>> near; // distance, in views
+    Interest interest;
     Snapshot snapshot;
 
-    Impl(runtime::Game &g, const ServerOptions &o) : game(g), options(o) {}
+    Impl(runtime::Game &g, const ServerOptions &o)
+        : game(g), options(o), interest(g.world().capacity()) {}
     ~Impl() {
         if (host != nullptr) {
             for (std::size_t i = 0; i < host->peerCount; ++i) {
@@ -163,7 +166,20 @@ struct Server::Impl {
         }
     }
 
-    void send_snapshots() {
+    // The world is looked at once for every `snapshot_every` ticks, and each
+    // tick tells one share of the players what it saw: a tenth of a second of
+    // news is not worth a tick that is three times longer. Players are shared
+    // out by the place of their peer.
+    void send_snapshots(unsigned share, unsigned shares) {
+        if (share == 0) {
+            look();
+        }
+        for (std::size_t p = share; p < players.size(); p += shares) {
+            tell(p);
+        }
+    }
+
+    void look() {
         game.snapshot(views);
         std::uint32_t most = 0;
         for (const runtime::EntityView &view : views) {
@@ -173,46 +189,29 @@ struct Server::Impl {
         for (std::uint32_t i = 0; i < views.size(); ++i) {
             slot_of[views[i].entity.index] = i;
         }
-        const float radius = options.interest_radius;
-        for (std::size_t p = 0; p < players.size(); ++p) {
-            const Player &player = players[p];
-            if (!player.joined || player.entity.index >= slot_of.size() ||
-                slot_of[player.entity.index] == 0xffffffffu) {
-                continue;
-            }
-            const auto &mine = views[slot_of[player.entity.index]];
-            if (!mine.position) {
-                continue;
-            }
-            near.clear();
-            for (std::uint32_t i = 0; i < views.size(); ++i) {
-                if (!views[i].position) {
-                    continue;
-                }
-                const float dx = (*views[i].position)[0] - (*mine.position)[0];
-                const float dz = (*views[i].position)[2] - (*mine.position)[2];
-                const float squared = dx * dx + dz * dz;
-                if (squared <= radius * radius) {
-                    near.emplace_back(squared, i);
-                }
-            }
-            // the nearest fit in a packet, the player itself first of all
-            if (near.size() > max_pieces) {
-                std::nth_element(near.begin(), near.begin() + max_pieces,
-                                 near.end());
-                near.resize(max_pieces);
-            }
-            snapshot.tick = game.now();
-            snapshot.pieces.clear();
-            for (const auto &[squared, i] : near) {
-                const runtime::EntityView &view = views[i];
-                snapshot.pieces.push_back(
-                    {view.entity.index, static_cast<std::uint16_t>(view.type),
-                     static_cast<std::uint16_t>(view.state), *view.position});
-            }
-            encode(snapshot, bytes);
-            send(&host->peers[p], snapshot_channel, 0);
+        interest.build(views, options.interest_radius);
+    }
+
+    // What was seen at the last look() is told to the player of peer `p`. A
+    // thing that has gone since is still in it: the next one will not have it.
+    void tell(std::size_t p) {
+        const Player &player = players[p];
+        if (!player.joined || player.entity.index >= slot_of.size() ||
+            slot_of[player.entity.index] == 0xffffffffu) {
+            return;
         }
+        const std::uint32_t slot = slot_of[player.entity.index];
+        // the look was before this player came, if its index was someone's
+        if (views[slot].entity != player.entity) {
+            return;
+        }
+        interest.near(slot, snapshot.pieces);
+        if (snapshot.pieces.empty()) {
+            return;
+        }
+        snapshot.tick = game.now();
+        encode(snapshot, bytes);
+        send(&host->peers[p], snapshot_channel, 0);
     }
 
     void after_tick() {
@@ -224,11 +223,9 @@ struct Server::Impl {
                 players[p] = {};
             }
         }
-        if (++ticks_since < std::max(options.snapshot_every, 1u)) {
-            return;
-        }
-        ticks_since = 0;
-        send_snapshots();
+        const unsigned shares = std::max(options.snapshot_every, 1u);
+        send_snapshots(ticks_since, shares);
+        ticks_since = (ticks_since + 1) % shares;
         enet_host_flush(host);
     }
 };
@@ -269,7 +266,6 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
     impl.port = bound.port;
     impl.players.resize(places);
     impl.views.reserve(game.world().capacity());
-    impl.near.reserve(game.world().capacity());
     impl.snapshot.pieces.reserve(max_pieces);
     impl.bytes.reserve(1 + 8 + 1 + max_pieces * 20);
     spdlog::info("server on port {}", impl.port);

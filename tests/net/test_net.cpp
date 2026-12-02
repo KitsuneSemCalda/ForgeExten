@@ -8,9 +8,11 @@
 
 #include <enet/enet.h>
 
+#include <array>
 #include <chrono>
 #include <functional>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -423,4 +425,43 @@ TEST_CASE("junk sent to the server is counted and does nothing else") {
     enet_peer_disconnect_now(peer, 0);
     enet_host_destroy(host);
     enet_deinitialize();
+}
+
+TEST_CASE("each tick tells one share of the players, each every third tick") {
+    net::ServerOptions options;
+    options.snapshot_every = 3;
+    Rig rig(options);
+    const content::Content content = content_of(world);
+    net::Client a(content, "127.0.0.1", rig.server.port());
+    net::Client b(content, "127.0.0.1", rig.server.port());
+    net::Client c(content, "127.0.0.1", rig.server.port());
+    const std::vector<net::Client *> all = {&a, &b, &c};
+    REQUIRE(rig.until(all, [&] {
+        return a.state() == net::Client::State::joined &&
+               b.state() == net::Client::State::joined &&
+               c.state() == net::Client::State::joined;
+    }));
+    // the ticks at which each player was told something new
+    std::vector<std::vector<std::uint64_t>> seen(3);
+    std::array<std::uint64_t, 3> last{};
+    for (int i = 0; i < 120; ++i) {
+        rig.step(all);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::uint64_t tick = all[k]->snapshot().tick;
+            if (tick != last[k]) {
+                seen[k].push_back(tick);
+                last[k] = tick;
+            }
+        }
+    }
+    std::set<std::uint64_t> phases;
+    for (const auto &ticks : seen) {
+        REQUIRE(ticks.size() > 5);
+        for (std::size_t i = 1; i < ticks.size(); ++i) {
+            CHECK(ticks[i] - ticks[i - 1] == 3); // every third tick
+            CHECK(ticks[i] % 3 == ticks[0] % 3); // always on its own tick
+        }
+        phases.insert(ticks[0] % 3);
+    }
+    CHECK(phases.size() >= 2); // not all on the same tick
 }
