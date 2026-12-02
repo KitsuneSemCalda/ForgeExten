@@ -264,6 +264,15 @@ struct Contact {
     EventId event;
 };
 
+// The window's camera follows the first entity of a type, by index, and shows
+// `range` meters around it. Without a camera it shows everything that has been
+// drawn.
+struct Camera {
+    std::string name;
+    std::size_t follow; // index into Content::entities
+    float range;
+};
+
 constexpr std::size_t max_choice_options = 9;
 
 // What a player can answer: `send` goes to every entity, as from outside.
@@ -310,6 +319,7 @@ struct Content {
     std::vector<Activity> activities;
     std::optional<Calendar> calendar;
     std::optional<Controls> controls;
+    std::optional<Camera> camera;
     std::vector<Contact> contacts;
     std::vector<Role> roles;
 };

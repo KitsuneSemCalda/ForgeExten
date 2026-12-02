@@ -176,10 +176,15 @@ class Display {
         }
         const std::uint32_t columns = render::grid_columns(cells_);
         render::layout(game.content(), views_, columns, instances_);
-        // the frame only grows, so that the camera does not shake
-        for (const render::Instance &instance : instances_) {
-            frame_.include(instance.position,
-                           radius_[instance.model] * instance.size);
+        if (const auto target = game.camera_target()) {
+            // the camera of the content goes where its entity goes
+            frame_ = render::around(*target, game.content().camera->range);
+        } else {
+            // the frame only grows, so that the camera does not shake
+            for (const render::Instance &instance : instances_) {
+                frame_.include(instance.position,
+                               radius_[instance.model] * instance.size);
+            }
         }
         const render::Size size = renderer_.size();
         const float aspect = size.height == 0

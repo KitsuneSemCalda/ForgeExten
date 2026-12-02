@@ -72,6 +72,13 @@ void layout(const content::Content &content,
     }
 }
 
+Frame around(const std::array<float, 3> &center, float range) {
+    Frame frame;
+    frame.low = {center[0] - range, center[1] - 1.0f, center[2] - range};
+    frame.high = {center[0] + range, center[1] + 1.0f, center[2] + range};
+    return frame;
+}
+
 Matrix view_projection(const Frame &frame, float aspect) {
     // the camera looks down at 45 degrees at the middle of the box
     const float focal = 1.0f / std::tan(0.4f); // about 46 degrees of view

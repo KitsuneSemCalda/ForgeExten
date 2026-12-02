@@ -54,6 +54,9 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    // Which entity the window's camera follows.
+    void camera(const sol::object &name_value, const sol::object &definition);
+
     // What happens when bodies of two types touch.
     void contact(const sol::object &name_value, const sol::object &definition);
 

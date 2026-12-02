@@ -100,6 +100,11 @@ class Game {
     // game's controls name. None without controls or without such an entity.
     std::optional<ecs::Entity> controlled();
 
+    // Where the window's camera looks: the position of the first entity, by
+    // index, of the type that the camera follows. None without a camera or
+    // without such an entity.
+    std::optional<std::array<float, 3>> camera_target();
+
     // A key went down or up: sends the event that the controls give it to the
     // controlled entity, as send() does. False when nothing was sent.
     bool press(content::Key key, bool down);

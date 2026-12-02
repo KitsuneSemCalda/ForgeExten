@@ -306,6 +306,46 @@ void Loader::machine(const sol::object &name_value,
     append(machines_, content.machines, std::move(result));
 }
 
+void Loader::camera(const sol::object &name_value,
+                    const sol::object &definition) {
+    const std::string name = read_name(name_value, "camera name");
+    if (package != nullptr && namespace_of(name) != package->name) {
+        fail("camera " + name + " must be in the namespace of its package");
+    }
+    if (content.camera) {
+        fail("camera " + name + ": a game has only one camera");
+    }
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"follow", "range"});
+    content::Camera result;
+    result.name = name;
+    const std::string type =
+        read_string(take(table, "follow"), name + ".follow");
+    const auto index = position_of(entities_, type);
+    if (!index) {
+        fail(name + ".follow: unknown entity '" + type + "'");
+    }
+    result.follow = *index;
+    const auto position = position_of(components_, content::position_component);
+    const content::EntityType &entity = content.entities[*index];
+    if (!position || std::ranges::find(entity.components, *position,
+                                       &content::ComponentValues::component) ==
+                         entity.components.end()) {
+        fail(name + ".follow: " + type + " needs " +
+             std::string(content::position_component));
+    }
+    result.range = 10.0f;
+    if (const auto range = take(table, "range"); !is_nil(range)) {
+        result.range =
+            read_value(range, content::FieldType::number, name + ".range");
+        // a box too small or too large for the depth range of the view
+        if (!(result.range >= 1.0f && result.range <= 10000.0f)) {
+            fail(name + ".range must be from 1 to 10000 meters");
+        }
+    }
+    content.camera = std::move(result);
+}
+
 void Loader::contact(const sol::object &name_value,
                      const sol::object &definition) {
     content::Contact result;

@@ -33,6 +33,10 @@ struct Frame {
     void include(const std::array<float, 3> &point, float radius);
 };
 
+// The box that a camera following something shows: `range` meters around
+// `center` on the ground, and a little over and under it.
+Frame around(const std::array<float, 3> &center, float range);
+
 // Side of the square grid that has `cells` cells.
 std::uint32_t grid_columns(std::uint32_t cells);
 

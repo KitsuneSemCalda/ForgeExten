@@ -259,6 +259,14 @@ register.contact("demo:bump", { a = "demo:fighter", b = "demo:fighter", event = 
 - Limits for each tick: 8 touches and 64 pair checks for each entity of the world's capacity. A crowd past them loses the last touches and the log says "too many bodies close together".
 - Bodies in a contact must have a body, and one of the two types must have a machine that hears the event, or the boot fails.
 
+## Camera
+
+`register.camera(name, { follow, range })` makes the window's camera follow the first entity, by index, of the type `follow` (it needs `engine:position`) and show `range` meters around it, from 1 to 10000, 10 if left out. One per game. Without it, or while no entity of the type exists, the camera shows everything that has been drawn. The view is the same fixed one, from above and in front. Only `run --window` has a camera.
+
+```lua
+register.camera("demo:camera", { follow = "demo:walker", range = 14 })
+```
+
 ## Messages
 
 `register.message(event, text)` is the line the log shows when an entity emits the event, with `{field}` replaced by that field of the emitter, as in `register.message("demo:died", "{name} {surname} dies at {age}.")`.
