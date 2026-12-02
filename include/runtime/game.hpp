@@ -150,7 +150,8 @@ class Game {
     ecs::ComponentId type_component(std::size_t type) const;
 
     void deliver(std::size_t machine, ecs::Entity entity,
-                 content::EventId event, std::optional<float> value);
+                 content::EventId event, std::optional<float> value,
+                 std::optional<float> value2 = std::nullopt);
     // Puts the entity in the state, and on through the conditions that hold.
     void enter(std::size_t machine, ecs::Entity entity, content::StateId state);
     const content::Condition *first_met(ecs::Entity entity,
@@ -160,9 +161,12 @@ class Game {
     // Calls deliver on every entity that has all of `required`.
     void broadcast(std::size_t machine, content::EventId event,
                    std::span<const ecs::ComponentId> required,
-                   std::optional<float> value);
-    // Of the values an event carries in one tick, the largest stays.
-    void queue(content::EventId event, std::optional<float> value);
+                   std::optional<float> value,
+                   std::optional<float> value2 = std::nullopt);
+    // Of the values an event carries in one tick, the largest stays, with the
+    // second number of the entity that carried it.
+    void queue(content::EventId event, std::optional<float> value,
+               std::optional<float> value2 = std::nullopt);
     const content::Message *message(content::EventId event) const;
     void apply_rules(content::EventId event);
     // Applies the rules to every pending event, and to those that come of it.
@@ -177,6 +181,7 @@ class Game {
         content::EventId event;
         ecs::Entity entity;
         std::optional<float> value;
+        std::optional<float> value2; // the generation that goes with an id
     };
     // A creation asked for by a rule, at the position of `at` if there is one.
     struct Spawn {
@@ -185,7 +190,8 @@ class Game {
     };
     // Delivers the event to the entity, as Game::send does to a target.
     void reach(ecs::Entity entity, content::EventId event,
-               std::optional<float> value);
+               std::optional<float> value,
+               std::optional<float> value2 = std::nullopt);
     // Applies the rules that act once for each entity that emits the event.
     void apply_instanced(Emission emission);
 
@@ -207,6 +213,8 @@ class Game {
     std::optional<ecs::ComponentId> self_; // engine:self, if used
     // per event: what it carries to the rules, in pending_ and in deferred_
     std::vector<std::optional<float>> carried_, carrying_;
+    // the second number, of the entity that carried the first
+    std::vector<std::optional<float>> carried2_, carrying2_;
     std::vector<std::optional<std::uint32_t>> message_of_; // per event
     // per machine, per state
     std::vector<std::vector<std::optional<std::uint32_t>>> activity_of_;

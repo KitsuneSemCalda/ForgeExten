@@ -823,13 +823,13 @@ TEST_CASE("states that set and add in a loop do not allocate") {
 
 TEST_CASE("rules that reach one entity do not allocate in the loop") {
     const std::string script = R"(
-register.component("t:aim", { target = 0, tick = 0, one = 1 })
+register.component("t:aim", { target = 0, gen = 0, tick = 0, one = 1 })
 register.component("t:hp", { left = 3 })
 register.machine("t:hero_logic", {
     with = { aim = "t:aim" },
     initial = "a",
     states = {
-        a = { emit = { name = "t:swung", carry = "aim.target" },
+        a = { emit = { name = "t:swung", carry = "aim.target", carry2 = "aim.gen" },
               run = behavior.add { value = "aim.tick", by = "aim.one" }, done = "b" },
         b = { run = behavior.add { value = "aim.tick", by = "aim.one" }, done = "a" },
     },
@@ -861,7 +861,10 @@ register.scene("t:field", { entities = {
     // fields have no order of their own: find the one by its name
     const auto target =
         find_named(game.content().components[aim].fields, "target").value();
+    const auto gen =
+        find_named(game.content().components[aim].fields, "gen").value();
     game.world().value(hero, aim, target) = game.world().value(wolf, self, 0);
+    game.world().value(hero, aim, gen) = game.world().value(wolf, self, 1);
     game.tick();
     const long before = allocations;
     bool hurt = false;

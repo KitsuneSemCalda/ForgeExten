@@ -198,18 +198,28 @@ void Loader::machine(const sol::object &name_value,
                         {event_id(event), state_id(value, where)});
                     continue;
                 }
-                // { to = state, store = "alias.field" }
+                // { to = state, store = "alias.field", store2 = "alias.field" }
                 const Table entry = read_table(value, where);
-                reject_unknown_keys(entry, where, {"to", "store"});
+                reject_unknown_keys(entry, where, {"to", "store", "store2"});
                 BehaviorCall fields{"on", {}};
                 fields.arguments.emplace(
                     "store",
                     read_string(take(entry, "store"), where + ".store"));
-                state.transitions.push_back(
-                    {event_id(event),
-                     state_id(take(entry, "to"), where + ".to"),
-                     field_ref(fields, "store", content::FieldType::number,
-                               aliases, where)});
+                if (const auto second = take(entry, "store2");
+                    !is_nil(second)) {
+                    fields.arguments.emplace(
+                        "store2", read_string(second, where + ".store2"));
+                }
+                content::Transition transition{
+                    event_id(event), state_id(take(entry, "to"), where + ".to"),
+                    field_ref(fields, "store", content::FieldType::number,
+                              aliases, where)};
+                if (fields.arguments.contains("store2")) {
+                    transition.store2 =
+                        field_ref(fields, "store2", content::FieldType::number,
+                                  aliases, where);
+                }
+                state.transitions.push_back(std::move(transition));
             }
         }
         if (const auto when = take(body, "when"); !is_nil(when)) {
@@ -262,18 +272,29 @@ void Loader::machine(const sol::object &name_value,
             if (type_of(emit) != sol::type::table) {
                 state.emit = event_id(read_name(emit, where));
             } else {
-                // { name = event, carry = "alias.field" }
+                // { name = event, carry = "alias.field", carry2 = "alias.field"
+                // }
                 const Table entry = read_table(emit, where);
-                reject_unknown_keys(entry, where, {"name", "carry"});
+                reject_unknown_keys(entry, where, {"name", "carry", "carry2"});
                 state.emit =
                     event_id(read_name(take(entry, "name"), where + ".name"));
                 BehaviorCall fields{"emit", {}};
                 fields.arguments.emplace(
                     "carry",
                     read_string(take(entry, "carry"), where + ".carry"));
+                if (const auto second = take(entry, "carry2");
+                    !is_nil(second)) {
+                    fields.arguments.emplace(
+                        "carry2", read_string(second, where + ".carry2"));
+                }
                 state.carry =
                     field_ref(fields, "carry", content::FieldType::number,
                               aliases, where);
+                if (fields.arguments.contains("carry2")) {
+                    state.carry2 =
+                        field_ref(fields, "carry2", content::FieldType::number,
+                                  aliases, where);
+                }
             }
         }
     }
@@ -806,7 +827,6 @@ void Loader::check_reach() {
         }
         const std::string &event = content.events[rule.on];
         bool emitted = false;
-        bool carries = false;
         for (const content::EntityType &type : content.entities) {
             if (!type.machine) {
                 continue;
@@ -817,7 +837,10 @@ void Loader::check_reach() {
                     continue;
                 }
                 emitted = true;
-                carries = carries || state.carry.has_value();
+                if (carried && !state.carry2) {
+                    fail(rule.name + ": " + type.name + " emits '" + event +
+                         "' without carry2, and an id needs its generation");
+                }
                 if (at_emitter && !has(type, position)) {
                     fail(rule.name + ": " + type.name + " emits '" + event +
                          "' and needs " +
@@ -828,10 +851,6 @@ void Loader::check_reach() {
         if (!emitted) {
             fail(rule.name + ": no entity emits '" + event +
                  "', and this rule reaches the entity that does");
-        }
-        if (carried && !carries) {
-            fail(rule.name + ": no state that emits '" + event +
-                 "' carries a value, so there is no id to reach");
         }
         if (carried &&
             std::ranges::none_of(content.entities,
@@ -982,6 +1001,7 @@ ecs::ComponentId Loader::component_id(const std::string &name,
         }
     } else {
         engine.fields.push_back({"id", content::FieldType::number, 0.0f});
+        engine.fields.push_back({"gen", content::FieldType::number, 0.0f});
     }
     append(components_, content.components, std::move(engine));
     return *position_of(components_, name);

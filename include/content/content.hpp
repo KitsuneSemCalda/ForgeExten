@@ -17,7 +17,9 @@ namespace forgeexten::content {
 constexpr std::string_view position_component = "engine:position";
 
 // The other one: an entity's own id, one field, set by the engine when the
-// entity is created. An event can carry it to reach that entity.
+// entity is created, and the generation of its index, which tells it from an
+// older entity that had the same index. An event carries both to reach that
+// entity and no other.
 constexpr std::string_view self_component = "engine:self";
 
 using EventId = std::uint32_t;
@@ -77,6 +79,8 @@ struct Transition {
     StateId target;
     // where the number the event carries is kept, if it carries one
     std::optional<FieldRef> store = std::nullopt;
+    // and the second number, which goes with the first
+    std::optional<FieldRef> store2 = std::nullopt;
 };
 
 // Holds while `value` is at least, or at most, `bound`.
@@ -97,6 +101,9 @@ struct State {
     std::vector<Condition> when = {};
     // the field whose value goes with `emit`, read when the state is entered
     std::optional<FieldRef> carry = std::nullopt;
+    // a second number with it, for rules that reach one entity by id: the
+    // generation of the entity the first one names
+    std::optional<FieldRef> carry2 = std::nullopt;
 };
 
 // How the entities of a type react: one state at a time.
@@ -135,7 +142,8 @@ enum class Reach : std::uint8_t {
 };
 
 // Sends `event` to entities. For `emitter` and `carried` the rule acts once for
-// each entity that emits the event, and `to` is not used.
+// each entity that emits the event, and `to` is not used. `carried` reaches the
+// entity only if the event's two numbers are its id and its generation.
 struct SendAction {
     EventId event;
     std::size_t to; // index into Content::entities

@@ -24,7 +24,7 @@ content::EventId event_of(const runtime::Game &game, const std::string &name) {
 
 // A hero that swings at whoever its aim names, and wolves that get hurt.
 const std::string arena = R"(
-register.component("t:aim", { target = 0 })
+register.component("t:aim", { target = 0, gen = 0 })
 register.component("t:hp", { left = 3 })
 register.component("t:place", { speed = 1 })
 
@@ -33,7 +33,7 @@ register.machine("t:hero_logic", {
     initial = "ready",
     states = {
         ready = { on = { ["t:go"] = "swing" } },
-        swing = { emit = { name = "t:swung", carry = "aim.target" } },
+        swing = { emit = { name = "t:swung", carry = "aim.target", carry2 = "aim.gen" } },
     },
 })
 register.machine("t:wolf_logic", {
@@ -64,6 +64,7 @@ register.scene("t:field", { entities = {
 struct Arena {
     runtime::Game game;
     ecs::ComponentId self, aim, hp, position;
+    std::size_t target_field, gen_field; // fields have no order of their own
     ecs::Entity hero, hero2, w1, w2;
     content::EventId go;
 
@@ -73,6 +74,9 @@ struct Arena {
         self = content::find_named(components, "engine:self").value();
         aim = content::find_named(components, "t:aim").value();
         hp = content::find_named(components, "t:hp").value();
+        target_field =
+            content::find_named(components[aim].fields, "target").value();
+        gen_field = content::find_named(components[aim].fields, "gen").value();
         position = content::find_named(components, "engine:position").value();
         go = event_of(game, "t:go");
         game.load(0);
@@ -87,8 +91,22 @@ struct Arena {
     float id_of(ecs::Entity entity) {
         return game.world().value(entity, self, 0);
     }
-    void aim_at(ecs::Entity who, float target) {
-        game.world().value(who, aim, 0) = target;
+    // engine:self has the fields id and gen, in that order
+    float gen_of(ecs::Entity entity) {
+        return game.world().value(entity, self, 1);
+    }
+    void aim_at(ecs::Entity who, ecs::Entity target) {
+        aim_raw(who, id_of(target), gen_of(target));
+    }
+    float aim_id(ecs::Entity who) {
+        return game.world().value(who, aim, target_field);
+    }
+    float aim_gen(ecs::Entity who) {
+        return game.world().value(who, aim, gen_field);
+    }
+    void aim_raw(ecs::Entity who, float id, float gen) {
+        game.world().value(who, aim, target_field) = id;
+        game.world().value(who, aim, gen_field) = gen;
     }
 };
 
@@ -133,7 +151,7 @@ TEST_CASE("every entity with engine:self knows its own index") {
 
 TEST_CASE("an event that carries an id reaches that entity and no other") {
     Arena a;
-    a.aim_at(a.hero, a.id_of(a.w2));
+    a.aim_at(a.hero, a.w2);
     a.game.send(a.go, a.hero);
     a.game.tick();
     CHECK(a.game.state(a.w2) == "hurt");
@@ -144,8 +162,8 @@ TEST_CASE("an event that carries an id reaches that entity and no other") {
 TEST_CASE("two entities that emit the same event in one tick each reach their "
           "own target") {
     Arena a;
-    a.aim_at(a.hero, a.id_of(a.w1));
-    a.aim_at(a.hero2, a.id_of(a.w2));
+    a.aim_at(a.hero, a.w1);
+    a.aim_at(a.hero2, a.w2);
     a.game.send(a.go, a.hero);
     a.game.send(a.go, a.hero2);
     a.game.tick();
@@ -164,7 +182,7 @@ TEST_CASE("an id that names nobody reaches nobody") {
     for (const float value : values) {
         CAPTURE(value);
         Arena a;
-        a.aim_at(a.hero, value);
+        a.aim_raw(a.hero, value, 1.0f);
         a.game.send(a.go, a.hero);
         a.game.tick();
         CHECK(a.game.state(a.w1) == "idle");
@@ -172,21 +190,44 @@ TEST_CASE("an id that names nobody reaches nobody") {
     }
 }
 
-TEST_CASE("an id left by a destroyed entity reaches nobody until the index is "
-          "reused") {
+TEST_CASE("an id left by a destroyed entity reaches nobody, not even the new "
+          "owner of its index") {
     Arena a;
-    const float gone = a.id_of(a.w1);
+    a.aim_at(a.hero, a.w1); // the id and the generation of the wolf
     REQUIRE(a.game.world().destroy(a.w1).has_value());
-    a.aim_at(a.hero, gone);
     a.game.send(a.go, a.hero);
     a.game.tick();
     CHECK(a.game.state(a.w2) == "idle");
     CHECK(a.game.world().find(a.w1.index) == std::nullopt);
+
+    // the index comes back to a new wolf, which the old aim does not hit
+    const ecs::Entity made = a.game.spawn(
+        content::find_named(a.game.content().entities, "t:wolf").value());
+    REQUIRE(made.index == a.w1.index);
+    REQUIRE(a.id_of(made) == a.aim_id(a.hero));
+    CHECK(a.gen_of(made) != a.aim_gen(a.hero));
+    a.game.send(a.go, a.hero); // the hero is in swing: it ignores go
+    a.aim_raw(a.hero, a.aim_id(a.hero), a.aim_gen(a.hero));
+    a.game.tick();
+    CHECK(a.game.state(made) == "idle");
+}
+
+TEST_CASE("an id with the generation of the live entity reaches it after the "
+          "index is reused") {
+    Arena a;
+    REQUIRE(a.game.world().destroy(a.w1).has_value());
+    const ecs::Entity made = a.game.spawn(
+        content::find_named(a.game.content().entities, "t:wolf").value());
+    REQUIRE(made.index == a.w1.index);
+    a.aim_at(a.hero, made);
+    a.game.send(a.go, a.hero);
+    a.game.tick();
+    CHECK(a.game.state(made) == "hurt");
 }
 
 TEST_CASE("an event from outside, with no emitter, does not reach by id") {
     Arena a;
-    a.aim_at(a.hero, a.id_of(a.w2));
+    a.aim_at(a.hero, a.w2);
     // the swing is sent as if from a scene: no entity emitted it
     a.game.send(event_of(a.game, "t:swung"));
     a.game.tick();
@@ -318,18 +359,25 @@ TEST_CASE("a spawn rule without at still makes one entity however many emit") {
 }
 
 TEST_CASE("rules that reach an entity are checked at boot") {
-    // the first three share a script that has the carried rule
     CHECK(failed_with(
         R"(
 register.machine("t:m", { initial = "a", states = { a = { on = { ["t:go"] = "b" } }, b = { emit = "t:swung" } } })
 register.entity("t:e", { components = { ["engine:self"] = {} }, machine = "t:m" })
 register.rule("t:r", { on = "t:swung", send = "t:struck", to = "carried" })
 )",
-        "carries a value"));
+        "without carry2"));
     CHECK(failed_with(
         R"(
 register.component("t:c", { n = 1 })
 register.machine("t:m", { with = { c = "t:c" }, initial = "a", states = { a = { on = { ["t:go"] = "b" } }, b = { emit = { name = "t:swung", carry = "c.n" } } } })
+register.entity("t:e", { components = { ["engine:self"] = {}, ["t:c"] = {} }, machine = "t:m" })
+register.rule("t:r", { on = "t:swung", send = "t:struck", to = "carried" })
+)",
+        "an id needs its generation"));
+    CHECK(failed_with(
+        R"(
+register.component("t:c", { n = 1 })
+register.machine("t:m", { with = { c = "t:c" }, initial = "a", states = { a = { on = { ["t:go"] = "b" } }, b = { emit = { name = "t:swung", carry = "c.n", carry2 = "c.n" } } } })
 register.entity("t:e", { components = { ["t:c"] = {} }, machine = "t:m" })
 register.rule("t:r", { on = "t:swung", send = "t:struck", to = "carried" })
 )",
@@ -404,4 +452,57 @@ register.entity("t:e", { components = { ["t:c"] = {} }, machine = "t:m" })
         script + "register.scene('t:s', { entities = { { name = 'a', type = "
                  "'t:e', values = { ['t:c'] = { speed = 0 } } } } })",
         "must be greater than zero"));
+}
+
+namespace {
+
+// A target is found by content alone: a wolf calls with its id and generation,
+// a rule hands them to the hero, which stores both and swings at it.
+const std::string hunt = R"(
+register.component("t:aim", { target = 0, gen = 0 })
+register.machine("t:hero_logic", {
+    with = { aim = "t:aim" },
+    initial = "ready",
+    states = {
+        ready = { on = { ["t:found"] = { to = "aimed", store = "aim.target", store2 = "aim.gen" } } },
+        aimed = { on = { ["t:go"] = "swing" } },
+        swing = { emit = { name = "t:swung", carry = "aim.target", carry2 = "aim.gen" } },
+    },
+})
+register.machine("t:wolf_logic", {
+    with = { self = "engine:self" },
+    initial = "idle",
+    states = {
+        idle = { on = { ["t:call"] = "calling", ["t:struck"] = "hurt" } },
+        calling = { emit = { name = "t:spotted", carry = "self.id", carry2 = "self.gen" },
+                    on = { ["t:struck"] = "hurt" } },
+        hurt = {},
+    },
+})
+register.entity("t:hero", { components = { ["engine:self"] = {}, ["t:aim"] = {} }, machine = "t:hero_logic" })
+register.entity("t:wolf", { components = { ["engine:self"] = {} }, machine = "t:wolf_logic" })
+register.rule("t:spot", { on = "t:spotted", send = "t:found", to = "t:hero" })
+register.rule("t:hit", { on = "t:swung", send = "t:struck", to = "carried" })
+register.scene("t:field", { entities = {
+    { name = "hero", type = "t:hero" }, { name = "w1", type = "t:wolf" }, { name = "w2", type = "t:wolf" } } })
+)";
+
+} // namespace
+
+TEST_CASE("content alone can learn the id and generation of a target and hit "
+          "it") {
+    runtime::Game game(script::load_script(hunt), 8);
+    game.load(0);
+    const ecs::Entity hero = game.spawned()[0];
+    const ecs::Entity w1 = game.spawned()[1];
+    const ecs::Entity w2 = game.spawned()[2];
+    game.send(event_of(game, "t:call"), w1);
+    game.send(event_of(game, "t:call"), w2);
+    game.tick();
+    CHECK(game.state(hero) == "aimed");
+    game.send(event_of(game, "t:go"), hero);
+    game.tick();
+    // the largest id wins, with the generation that goes with it
+    CHECK(game.state(w2) == "hurt");
+    CHECK(game.state(w1) == "calling");
 }

@@ -74,8 +74,8 @@ Not covered: a busy world with many emissions per entity, memory for `reached_` 
 
 ## Limits
 
-- An id is an index, and an index is reused after an entity is destroyed (ADR 0011, within one tick it is not). An event that carries the id of an entity that died one tick earlier can land on a new one. A generation check needs more than one number per event.
-- A field learns another entity's id only from content: an entity emits its own `engine:self.id` and a `send` rule with `store` hands it on, and a type-wide rule keeps the largest id. Choosing a target (nearest, aimed) is for the realtime module.
+- An id is an index, and an index is reused after an entity is destroyed (ADR 0011). **Lifted by [ADR 0028](0028-generation-in-ids.md)**: ids carry a generation and an event a second number.
+- A field learns another entity's id only from content, one number at a time (lifted by ADR 0028). Choosing a target (nearest, aimed) is for the realtime module.
 - A third emission of one event by one entity in one tick is lost, silently.
 - The fields of a component have no order of their own (the script's table gives none), so code outside the content, including tests, must find a field by name.
 - Nothing here gives input, collision, rendering of text or a network: those are the modules this ADR makes possible, each with its own ADR.

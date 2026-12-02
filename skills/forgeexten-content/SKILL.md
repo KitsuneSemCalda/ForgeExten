@@ -130,7 +130,7 @@ To give each character values of its own, give them in the scene (see Entities o
   - `on` maps an event name to the next state. A state ignores events it does not list. `{ to = state, store = "alias.field" }` instead of the state also writes the number the event carries into the field.
   - `when` is a list of `{ value, at_least | at_most, to }`, so that field values choose the next state. `value` and the bound are `"alias.field"` number fields (a constant needs a field of its own), and both comparisons include the bound. They are checked as soon as the state is entered by a transition, and every tick while in it, before `run`, in the order written; the first that holds is taken. A chain of conditions that hold runs at once, through at most as many states as the machine has, so states that lead to each other stop there until the next tick. One comparison per entry: chain two states for "and". A state meant to last must not have a condition that already holds.
   - `run` is a behavior executed every tick while in the state. `done` (needs `run`) is the state entered when the behavior finishes.
-  - `emit = { name = event, carry = "alias.field" }` sends the field's value with the event; `send` rules pass it on. Of the values emitted before the rules answer, the largest is kept; an event emitted again after that waits for the next tick with its value. Events from scenes carry none. This is how one entity's value (an attack) meets another's (a guard): store it, then compare with `when`.
+  - `emit = { name = event, carry = "alias.field" }` sends the field's value with the event; `send` rules pass it on, and `carry2 = "alias.field"` adds a second number, kept by `store2` (see Reaching one entity). Of the values emitted before the rules answer, the largest is kept, with its second number; an event emitted again after that waits for the next tick with its value. Events from scenes carry none. This is how one entity's value (an attack) meets another's (a guard): store it, then compare with `when`.
   - `emit` is an event emitted **every time** a transition enters the state. The initial state does not emit at spawn. If returning to a place must not announce it again, use a separate state without `emit`.
 - `register.entity(name, { components = { [component] = { field = value } }, machine = name })`. `machine` is optional, one per entity.
 - `register.rule(name, { on, ... })`: answers `on`, emitted by an entity or sent by a scene, in the same tick, with exactly one of:
@@ -159,24 +159,24 @@ register.scene("demo:field", { entities = {
 - The type must already have the component, and the field must exist. A mod's override of the type still applies to every field the scene does not give.
 - A speed given here must be greater than zero, as everywhere.
 - Fields of a component have no order of their own: refer to a field by its name, never by its position in the table.
-- `engine:self` is the other engine component. Name it in `components` (`["engine:self"] = {}`) and the engine sets its one field, `id`, to the entity's own number when the entity is created. The scene cannot give it.
+- `engine:self` is the other engine component. Name it in `components` (`["engine:self"] = {}`) and the engine sets its two fields when the entity is created: `id`, the entity's own number, and `gen`, the generation of that number. The scene cannot give it.
 
 ## Reaching one entity
 
 A rule that names a type reaches all of its entities. Two more targets act once for each entity that emits the event, so entities that emit it in the same tick each get their own answer:
 
 - `send = event, to = "emitter"`: the entity that emitted the event receives `event`, with the number the emitter carried, if any.
-- `send = event, to = "carried"`: the entity whose `engine:self.id` the emitted event carries receives `event`. The state that emits must have `carry = "alias.field"`, and the field must hold an id (`engine:self.id`). An id that names no live entity reaches nobody.
+- `send = event, to = "carried"`: the entity whose `engine:self.id` and `engine:self.gen` the emitted event carries receives `event`. Every state that emits it must have `carry` (the id) and `carry2` (the generation), as in the example. An id of an entity that ceased to exist reaches nobody, not even a new entity that took its index.
 - `spawn = type, at = "emitter"`: the new entity starts at the `engine:position` of the entity that emitted the event. The spawned type and every type that emits the event need `engine:position`.
 
 ```lua
-register.component("demo:aim", { target = 0 })
+register.component("demo:aim", { target = 0, gen = 0 })
 register.machine("demo:hero_logic", {
     with = { aim = "demo:aim" },
     initial = "ready",
     states = {
         ready = { on = { ["demo:go"] = "swing" } },
-        swing = { emit = { name = "demo:swung", carry = "aim.target" } },
+        swing = { emit = { name = "demo:swung", carry = "aim.target", carry2 = "aim.gen" } },
     },
 })
 register.entity("demo:hero", {
@@ -188,8 +188,9 @@ register.rule("demo:hit_lands", { on = "demo:swung", send = "demo:struck", to = 
 
 - Each of these rules needs an entity that emits the event, or the boot fails. An event from outside (a scene, a player's choice) has no emitter and does not reach through them.
 - An entity takes part once a tick for each event: if it emits it again, the second time waits for the next tick, and a third in the same tick is lost.
-- An id is the entity's index. After an entity ceases to exist, its index can be given to a new one, so an id kept for long can reach the wrong entity. How a field comes to hold the id of another entity (a target) is up to the content: an entity can emit its own `engine:self.id` with `carry`, and a `send` rule hands it on to a field with `store`. With more than one entity of the type, the rule keeps the largest.
-- The id is a number: exact up to 16 777 215.
+- An id is the entity's index, and its generation tells it from an older entity that had the same index. Both are numbers, exact up to 16 777 215 (the generation wraps after that many reuses of one index).
+- A field comes to hold the id and generation of another entity (a target) through the second number: an entity emits its own `engine:self.id` with `carry` and `engine:self.gen` with `carry2`, a `send` rule hands both on, and `on = { event = { to = state, store = "alias.field", store2 = "alias.field" } }` keeps them. Of several entities that emit in the same tick, the one with the largest first number is kept, with its own second number.
+- `carry2` only goes with `carry`, and only rules that reach by id read it.
 
 ## Messages
 

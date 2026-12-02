@@ -15,6 +15,9 @@ constexpr std::uint8_t is_pending = 1;  // in pending_, not answered yet
 constexpr std::uint8_t is_answered = 2; // the rules have had it
 constexpr std::uint8_t is_deferred = 4; // in deferred_
 
+// A generation as engine:self holds it: exact in a float.
+constexpr std::uint32_t generation_mask = 0xffffff;
+
 // where an entity's emission of an event is, in reached_
 constexpr char reached_now = 1;  // in instanced_
 constexpr char reached_next = 2; // in instanced_next_
@@ -111,7 +114,8 @@ void write_date(const content::Calendar &calendar, std::uint64_t tick,
 Game::Game(content::Content content, std::uint32_t capacity)
     : content_(std::move(content)), world_(field_counts(content_), capacity),
       queued_(content_.events.size()), carried_(content_.events.size()),
-      carrying_(content_.events.size()), message_of_(content_.events.size()) {
+      carrying_(content_.events.size()), carried2_(content_.events.size()),
+      carrying2_(content_.events.size()), message_of_(content_.events.size()) {
     for (std::uint32_t i = 0; i < content_.messages.size(); ++i) {
         message_of_[content_.messages[i].event] = i;
     }
@@ -201,6 +205,8 @@ ecs::Entity Game::spawn(std::size_t type) {
     VERIFY(world_.add(entity, type_component(type), {}));
     if (self_ && world_.has(entity, *self_)) {
         world_.value(entity, *self_, 0) = static_cast<float>(entity.index);
+        world_.value(entity, *self_, 1) =
+            static_cast<float>(entity.generation & generation_mask);
     }
     if (entity_type.machine) {
         const float initial =
@@ -370,12 +376,14 @@ void Game::doing(std::vector<Doing> &out, bool all) {
     }
 }
 
-void Game::queue(content::EventId event, std::optional<float> value) {
+void Game::queue(content::EventId event, std::optional<float> value,
+                 std::optional<float> value2) {
     const bool repeated = (queued_[event] & is_answered) != 0;
     std::optional<float> &carried =
         repeated ? carrying_[event] : carried_[event];
     if (value && (!carried || *value > *carried)) {
         carried = value;
+        (repeated ? carrying2_[event] : carried2_[event]) = value2;
     }
     const std::uint8_t flag = repeated ? is_deferred : is_pending;
     if ((queued_[event] & flag) == 0) {
@@ -421,19 +429,23 @@ const content::Condition *Game::first_met(ecs::Entity entity,
 void Game::announce(ecs::Entity entity, const content::State &state) {
     const content::EventId emit = *state.emit;
     std::optional<float> value;
+    std::optional<float> value2;
     if (state.carry) {
         value = at(world_, entity, *state.carry);
     }
-    queue(emit, value);
+    if (state.carry2) {
+        value2 = at(world_, entity, *state.carry2);
+    }
+    queue(emit, value, value2);
     if (instanced_rule_[emit] != 0) {
         char &flags =
             reached_[entity.index * content_.events.size() + std::size_t{emit}];
         if ((flags & reached_now) == 0) {
             flags = static_cast<char>(flags | reached_now);
-            instanced_.push_back({emit, entity, value});
+            instanced_.push_back({emit, entity, value, value2});
         } else if ((flags & reached_next) == 0) {
             flags = static_cast<char>(flags | reached_next);
-            instanced_next_.push_back({emit, entity, value});
+            instanced_next_.push_back({emit, entity, value, value2});
         }
     }
     char &logged =
@@ -454,7 +466,8 @@ void Game::announce(ecs::Entity entity, const content::State &state) {
 
 // At most one transition for the event, then the conditions that hold.
 void Game::deliver(std::size_t machine, ecs::Entity entity,
-                   content::EventId event, std::optional<float> value) {
+                   content::EventId event, std::optional<float> value,
+                   std::optional<float> value2) {
     const auto current = static_cast<content::StateId>(
         world_.value(entity, state_component(machine), 0));
     for (const content::Transition &transition :
@@ -462,6 +475,9 @@ void Game::deliver(std::size_t machine, ecs::Entity entity,
         if (transition.on == event) {
             if (transition.store && value) {
                 at(world_, entity, *transition.store) = *value;
+            }
+            if (transition.store2 && value2) {
+                at(world_, entity, *transition.store2) = *value2;
             }
             enter(machine, entity, transition.target);
             return;
@@ -471,9 +487,9 @@ void Game::deliver(std::size_t machine, ecs::Entity entity,
 
 void Game::broadcast(std::size_t machine, content::EventId event,
                      std::span<const ecs::ComponentId> required,
-                     std::optional<float> value) {
+                     std::optional<float> value, std::optional<float> value2) {
     world_.each(required, {}, [&](ecs::Entity entity) {
-        deliver(machine, entity, event, value);
+        deliver(machine, entity, event, value, value2);
     });
 }
 
@@ -513,7 +529,8 @@ void Game::apply_rules(content::EventId event) {
             // only the entities of the type, which share the machine
             const ecs::ComponentId required[] = {state_component(*machine),
                                                  type_component(send->to)};
-            broadcast(*machine, send->event, required, carried_[event]);
+            broadcast(*machine, send->event, required, carried_[event],
+                      carried2_[event]);
         } else if (const auto *spawn =
                        std::get_if<content::SpawnAction>(&rule.action)) {
             if (!spawn->at_emitter) {
@@ -527,10 +544,10 @@ void Game::apply_rules(content::EventId event) {
 }
 
 void Game::reach(ecs::Entity entity, content::EventId event,
-                 std::optional<float> value) {
+                 std::optional<float> value, std::optional<float> value2) {
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
         if (world_.matches(entity, required_[m], {})) {
-            deliver(m, entity, event, value);
+            deliver(m, entity, event, value, value2);
         }
     }
 }
@@ -542,15 +559,20 @@ void Game::apply_instanced(Emission emission) {
         }
         if (const auto *send = std::get_if<content::SendAction>(&rule.action)) {
             if (send->reach == content::Reach::emitter) {
-                reach(emission.entity, send->event, emission.value);
+                reach(emission.entity, send->event, emission.value,
+                      emission.value2);
             } else if (send->reach == content::Reach::carried &&
-                       emission.value) {
-                // an id is an index, exact in a float below 2^24
+                       emission.value && emission.value2) {
+                // an id is an index, exact in a float below 2^24, and only
+                // the entity of that generation answers to it
                 const float id = *emission.value;
                 if (id >= 0.0f && id < 16777216.0f) {
                     const auto index = static_cast<std::uint32_t>(id);
                     if (static_cast<float>(index) == id) {
-                        if (const auto target = world_.find(index)) {
+                        const auto target = world_.find(index);
+                        if (target && static_cast<float>(target->generation &
+                                                         generation_mask) ==
+                                          *emission.value2) {
                             reach(*target, send->event, std::nullopt);
                         }
                     }
@@ -645,6 +667,8 @@ void Game::tick() {
     }
     carried_.swap(carrying_);
     std::ranges::fill(carrying_, std::nullopt);
+    carried2_.swap(carrying2_);
+    std::ranges::fill(carrying2_, std::nullopt);
     emitted_.swap(emitting_);
     emitting_.clear();
     for (const EmittedEvent &event : emitted_) {
