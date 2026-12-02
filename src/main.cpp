@@ -575,6 +575,20 @@ int run(int argc, char **argv) {
             log_state(game, entity, view(label(game, entity)));
         }
     }
+    // a game with keys has someone to press them: one entity of the type that
+    // the controls name, unless the scene made it (or a saved game has it)
+    if (game.content().controls && !game.controlled()) {
+        const ecs::Entity player = game.spawn(game.content().controls->entity);
+        spdlog::info("you control {}", game.name(player));
+        if (window) {
+            std::string keys;
+            for (const auto &[key, events] : game.content().controls->keys) {
+                keys += keys.empty() ? "" : ", ";
+                keys += content::key_names[static_cast<std::size_t>(key)];
+            }
+            spdlog::info("keys: {} (in the window)", keys);
+        }
+    }
     std::optional<Display> display;
     if (window) {
         try {

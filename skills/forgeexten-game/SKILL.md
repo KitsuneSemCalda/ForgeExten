@@ -12,6 +12,7 @@ ForgeExten new my_game      # a-z, 0-9 and _; refuses an existing path
 cd my_game
 ForgeExten run              # runs ./packages until interrupted
 ForgeExten run --ticks 600  # runs 600 ticks at once and stops
+ForgeExten run --window     # draws it; with register.controls, `run` makes one entity of that type for you to move
 ForgeExten run --save a.sav # also saves the game now and then and at the end (--save-every SECONDS)
 ForgeExten run --load a.sav # goes on from a saved game of the same packages
 ForgeExten play             # plays a role, asking choices in the terminal
