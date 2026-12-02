@@ -25,6 +25,7 @@ Entity World::create() {
     }
     const std::uint32_t index = free_.back();
     free_.pop_back();
+    live_[index] = 1;
     return Entity{index, generations_[index]};
 }
 
@@ -39,6 +40,7 @@ std::expected<void, WorldError> World::destroy(Entity entity) {
         }
     }
     ++generations_[entity.index];
+    live_[entity.index] = 0;
     free_.push_back(entity.index);
     return {};
 }
@@ -72,6 +74,7 @@ std::expected<void, WorldError> World::remove(Entity entity,
 void World::reserve(std::uint32_t new_capacity) {
     const std::uint32_t old_capacity = capacity();
     generations_.resize(new_capacity, 1);
+    live_.resize(new_capacity, 0);
     free_.reserve(new_capacity);
     // pushed in reverse so that lower indices are handed out first
     for (std::uint32_t i = new_capacity; i > old_capacity; --i) {

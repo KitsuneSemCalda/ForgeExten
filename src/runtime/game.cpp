@@ -15,6 +15,10 @@ constexpr std::uint8_t is_pending = 1;  // in pending_, not answered yet
 constexpr std::uint8_t is_answered = 2; // the rules have had it
 constexpr std::uint8_t is_deferred = 4; // in deferred_
 
+// where an entity's emission of an event is, in reached_
+constexpr char reached_now = 1;  // in instanced_
+constexpr char reached_next = 2; // in instanced_next_
+
 std::vector<std::size_t> field_counts(const content::Content &content) {
     std::vector<std::size_t> counts;
     for (const content::ComponentType &type : content.components) {
@@ -134,6 +138,18 @@ Game::Game(content::Content content, std::uint32_t capacity)
     emit_kinds_ = static_cast<std::size_t>(std::ranges::count(emits, 1));
     position_ =
         content::find_named(content_.components, content::position_component);
+    self_ = content::find_named(content_.components, content::self_component);
+    instanced_rule_.assign(content_.events.size(), 0);
+    for (const content::Rule &rule : content_.rules) {
+        const auto *send = std::get_if<content::SendAction>(&rule.action);
+        const auto *spawn = std::get_if<content::SpawnAction>(&rule.action);
+        if ((send != nullptr && send->reach != content::Reach::type) ||
+            (spawn != nullptr && spawn->at_emitter)) {
+            instanced_rule_[rule.on] = 1;
+        }
+    }
+    instanced_kinds_ =
+        static_cast<std::size_t>(std::ranges::count(instanced_rule_, 1));
     std::size_t scene_events = 0;
     for (const content::Scene &scene : content_.scenes) {
         scene_events += scene.events.size();
@@ -141,7 +157,6 @@ Game::Game(content::Content content, std::uint32_t capacity)
     due_.reserve(scene_events);
     sent_.reserve(scene_events);
     loaded_.resize(content_.scenes.size());
-    spawns_.reserve(content_.rules.size());
     scenes_.reserve(content_.rules.size());
     pending_.reserve(content_.events.size());
     deferred_.reserve(content_.events.size());
@@ -153,6 +168,11 @@ void Game::reserve_buffers() {
     emitted_.reserve(emit_kinds_ * world_.capacity());
     emitting_.reserve(emit_kinds_ * world_.capacity());
     logged_.resize(content_.events.size() * world_.capacity());
+    reached_.resize(content_.events.size() * world_.capacity());
+    instanced_.reserve(instanced_kinds_ * world_.capacity());
+    instanced_next_.reserve(instanced_kinds_ * world_.capacity());
+    spawns_.reserve(content_.rules.size() +
+                    instanced_kinds_ * world_.capacity());
     names_.resize(world_.capacity());
     told_.resize(world_.capacity());
     doomed_.reserve(world_.capacity());
@@ -179,6 +199,9 @@ ecs::Entity Game::spawn(std::size_t type) {
         VERIFY(world_.add(entity, entry.component, entry.values));
     }
     VERIFY(world_.add(entity, type_component(type), {}));
+    if (self_ && world_.has(entity, *self_)) {
+        world_.value(entity, *self_, 0) = static_cast<float>(entity.index);
+    }
     if (entity_type.machine) {
         const float initial =
             static_cast<float>(content_.machines[*entity_type.machine].initial);
@@ -199,6 +222,9 @@ void Game::load(std::size_t scene) {
     entities.reserve(source.entities.size());
     for (const content::SceneEntity &entry : source.entities) {
         entities.push_back(spawn(entry.type));
+        for (const content::FieldValue &value : entry.values) {
+            at(world_, entities.back(), value.field) = value.value;
+        }
         if (first) {
             Name &name = names_[entities.back().index];
             name.text = entry.name;
@@ -399,6 +425,17 @@ void Game::announce(ecs::Entity entity, const content::State &state) {
         value = at(world_, entity, *state.carry);
     }
     queue(emit, value);
+    if (instanced_rule_[emit] != 0) {
+        char &flags =
+            reached_[entity.index * content_.events.size() + std::size_t{emit}];
+        if ((flags & reached_now) == 0) {
+            flags = static_cast<char>(flags | reached_now);
+            instanced_.push_back({emit, entity, value});
+        } else if ((flags & reached_next) == 0) {
+            flags = static_cast<char>(flags | reached_next);
+            instanced_next_.push_back({emit, entity, value});
+        }
+    }
     char &logged =
         logged_[entity.index * content_.events.size() + std::size_t{emit}];
     if (logged == 0) {
@@ -466,6 +503,9 @@ void Game::apply_rules(content::EventId event) {
             continue;
         }
         if (const auto *send = std::get_if<content::SendAction>(&rule.action)) {
+            if (send->reach != content::Reach::type) {
+                continue; // acts once for each emitter
+            }
             spdlog::debug("rule {} sends {}", rule.name,
                           content_.events[send->event]);
             const auto machine = content_.entities[send->to].machine;
@@ -476,7 +516,9 @@ void Game::apply_rules(content::EventId event) {
             broadcast(*machine, send->event, required, carried_[event]);
         } else if (const auto *spawn =
                        std::get_if<content::SpawnAction>(&rule.action)) {
-            spawns_.push_back(spawn->type);
+            if (!spawn->at_emitter) {
+                spawns_.push_back({spawn->type, std::nullopt});
+            }
         } else {
             scenes_.push_back(
                 std::get<content::SceneAction>(rule.action).scene);
@@ -484,13 +526,59 @@ void Game::apply_rules(content::EventId event) {
     }
 }
 
+void Game::reach(ecs::Entity entity, content::EventId event,
+                 std::optional<float> value) {
+    for (std::size_t m = 0; m < content_.machines.size(); ++m) {
+        if (world_.matches(entity, required_[m], {})) {
+            deliver(m, entity, event, value);
+        }
+    }
+}
+
+void Game::apply_instanced(Emission emission) {
+    for (const content::Rule &rule : content_.rules) {
+        if (rule.on != emission.event) {
+            continue;
+        }
+        if (const auto *send = std::get_if<content::SendAction>(&rule.action)) {
+            if (send->reach == content::Reach::emitter) {
+                reach(emission.entity, send->event, emission.value);
+            } else if (send->reach == content::Reach::carried &&
+                       emission.value) {
+                // an id is an index, exact in a float below 2^24
+                const float id = *emission.value;
+                if (id >= 0.0f && id < 16777216.0f) {
+                    const auto index = static_cast<std::uint32_t>(id);
+                    if (static_cast<float>(index) == id) {
+                        if (const auto target = world_.find(index)) {
+                            reach(*target, send->event, std::nullopt);
+                        }
+                    }
+                }
+            }
+        } else if (const auto *spawn =
+                       std::get_if<content::SpawnAction>(&rule.action)) {
+            if (spawn->at_emitter) {
+                spawns_.push_back({spawn->type, emission.entity});
+            }
+        }
+    }
+}
+
 void Game::answer_events() {
-    // an event enters pending_ once a tick, which bounds the loop
-    for (; answered_ < pending_.size(); ++answered_) {
-        const content::EventId event = pending_[answered_];
-        queued_[event] = static_cast<std::uint8_t>(
-            (queued_[event] & is_deferred) | is_answered);
-        apply_rules(event);
+    // an event enters pending_ once a tick, and an entity enters instanced_
+    // once a tick for each event, which bounds the loop
+    while (answered_ < pending_.size() ||
+           instanced_answered_ < instanced_.size()) {
+        for (; answered_ < pending_.size(); ++answered_) {
+            const content::EventId event = pending_[answered_];
+            queued_[event] = static_cast<std::uint8_t>(
+                (queued_[event] & is_deferred) | is_answered);
+            apply_rules(event);
+        }
+        for (; instanced_answered_ < instanced_.size(); ++instanced_answered_) {
+            apply_instanced(instanced_[instanced_answered_]);
+        }
     }
 }
 
@@ -542,6 +630,19 @@ void Game::tick() {
     for (std::uint8_t &flags : queued_) {
         flags = (flags & is_deferred) != 0 ? is_pending : 0;
     }
+    // what an entity emitted again waits for the next tick
+    const auto key = [this](const Emission &emission) {
+        return emission.entity.index * content_.events.size() + emission.event;
+    };
+    for (const Emission &emission : instanced_) {
+        reached_[key(emission)] = 0;
+    }
+    instanced_.swap(instanced_next_);
+    instanced_next_.clear();
+    instanced_answered_ = 0;
+    for (const Emission &emission : instanced_) {
+        reached_[key(emission)] = reached_now;
+    }
     carried_.swap(carrying_);
     std::ranges::fill(carrying_, std::nullopt);
     emitted_.swap(emitting_);
@@ -552,8 +653,16 @@ void Game::tick() {
     ++now_;
 
     // creation before destruction, so that no index is reused within a tick
-    for (const std::size_t type : spawns_) {
-        spawned_.push_back(spawn(type));
+    for (const Spawn &request : spawns_) {
+        const ecs::Entity entity = spawn(request.type);
+        if (request.at && position_ && world_.has(*request.at, *position_) &&
+            world_.has(entity, *position_)) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                world_.value(entity, *position_, axis) =
+                    world_.value(*request.at, *position_, axis);
+            }
+        }
+        spawned_.push_back(entity);
     }
     spawns_.clear();
     for (const std::size_t scene : scenes_) {

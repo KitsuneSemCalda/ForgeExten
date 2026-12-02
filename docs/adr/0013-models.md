@@ -28,7 +28,7 @@
 
 - `stb_image` suggests another decoder where security matters, and mods bring files.
 - One texture filter, no mipmaps, no color management; normals assume equal scales.
-- No per-entity values in scenes, so a position is per type.
+- No per-entity values in scenes, so a position is per type. [ADR 0027](0027-instances.md) lifts this limit.
 - Each part of each model has its own memory allocation.
 
 ## Measured

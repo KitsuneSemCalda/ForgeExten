@@ -100,9 +100,9 @@ TEST_CASE("installed skills match the repository and replace old copies") {
 TEST_CASE("the example in the content skill loads") {
     const content::Content content = script::load_script(
         lua_blocks(read("skills/forgeexten-content/SKILL.md")));
-    CHECK(content.components.size() == 5);
+    CHECK(content.components.size() == 9);
     CHECK(content.systems.size() == 2);
-    CHECK(content.machines.size() == 5);
-    CHECK(content.rules.size() == 3);
-    CHECK(content.scenes.size() == 2);
+    CHECK(content.machines.size() == 6);
+    CHECK(content.rules.size() == 4);
+    CHECK(content.scenes.size() == 3);
 }

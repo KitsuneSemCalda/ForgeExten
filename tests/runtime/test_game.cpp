@@ -820,3 +820,58 @@ TEST_CASE("states that set and add in a loop do not allocate") {
     CHECK(after == before);
     CHECK(game.world().value(entity, 0, coins) == 10.0f - 3.0f * 101.0f);
 }
+
+TEST_CASE("rules that reach one entity do not allocate in the loop") {
+    const std::string script = R"(
+register.component("t:aim", { target = 0, tick = 0, one = 1 })
+register.component("t:hp", { left = 3 })
+register.machine("t:hero_logic", {
+    with = { aim = "t:aim" },
+    initial = "a",
+    states = {
+        a = { emit = { name = "t:swung", carry = "aim.target" },
+              run = behavior.add { value = "aim.tick", by = "aim.one" }, done = "b" },
+        b = { run = behavior.add { value = "aim.tick", by = "aim.one" }, done = "a" },
+    },
+})
+register.machine("t:wolf_logic", {
+    initial = "idle",
+    states = { idle = { on = { ["t:struck"] = "hurt" } }, hurt = { on = { ["t:struck"] = "idle" } } },
+})
+register.machine("t:hen_logic", {
+    initial = "a",
+    states = { a = { emit = "t:laid", on = { ["t:pong"] = "b" } }, b = { emit = "t:laid", on = { ["t:pong"] = "a" } } },
+})
+register.entity("t:hero", { components = { ["engine:self"] = {}, ["t:aim"] = {} }, machine = "t:hero_logic" })
+register.entity("t:wolf", { components = { ["engine:self"] = {}, ["engine:position"] = {} }, machine = "t:wolf_logic" })
+register.entity("t:hen", { components = { ["engine:position"] = {} }, machine = "t:hen_logic" })
+register.entity("t:egg", { components = { ["engine:position"] = {} } })
+register.rule("t:hit", { on = "t:swung", send = "t:struck", to = "carried" })
+register.rule("t:answer", { on = "t:laid", send = "t:pong", to = "emitter" })
+register.scene("t:field", { entities = {
+    { name = "hero", type = "t:hero" }, { name = "wolf", type = "t:wolf" }, { name = "hen", type = "t:hen" } } })
+)";
+    runtime::Game game(script::load_script(script), 8);
+    game.load(0);
+    const ecs::Entity hero = game.spawned()[0];
+    const ecs::Entity wolf = game.spawned()[1];
+    const auto self =
+        find_named(game.content().components, "engine:self").value();
+    const auto aim = find_named(game.content().components, "t:aim").value();
+    // fields have no order of their own: find the one by its name
+    const auto target =
+        find_named(game.content().components[aim].fields, "target").value();
+    game.world().value(hero, aim, target) = game.world().value(wolf, self, 0);
+    game.tick();
+    const long before = allocations;
+    bool hurt = false;
+    bool idle = false;
+    for (int i = 0; i < 200; ++i) {
+        game.tick();
+        hurt = hurt || game.state(wolf) == "hurt";
+        idle = idle || game.state(wolf) == "idle";
+    }
+    CHECK(allocations == before);
+    CHECK(hurt); // every swing reached the wolf, and nobody else
+    CHECK(idle);
+}

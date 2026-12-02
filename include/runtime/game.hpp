@@ -170,6 +170,25 @@ class Game {
     bool run(const content::Behavior &behavior, ecs::Entity entity);
     void reserve_buffers();
 
+    // An event that an entity emitted, for the rules that reach that entity or
+    // the one it names. Each entity emits an event once a tick to them: a
+    // repeat waits for the next tick, and a third is lost.
+    struct Emission {
+        content::EventId event;
+        ecs::Entity entity;
+        std::optional<float> value;
+    };
+    // A creation asked for by a rule, at the position of `at` if there is one.
+    struct Spawn {
+        std::size_t type;
+        std::optional<ecs::Entity> at;
+    };
+    // Delivers the event to the entity, as Game::send does to a target.
+    void reach(ecs::Entity entity, content::EventId event,
+               std::optional<float> value);
+    // Applies the rules that act once for each entity that emits the event.
+    void apply_instanced(Emission emission);
+
     content::Content content_;
     ecs::World world_;
     // per machine: its state component, then its `with`
@@ -179,6 +198,13 @@ class Game {
     std::vector<content::EventId> pending_, deferred_;
     std::size_t answered_ = 0;
     std::vector<std::uint8_t> queued_; // per event: where it is, as flags
+    // per event: whether a rule acts once for each entity that emits it
+    std::vector<char> instanced_rule_;
+    std::size_t instanced_kinds_ = 0;
+    std::vector<Emission> instanced_, instanced_next_;
+    std::size_t instanced_answered_ = 0;
+    std::vector<char> reached_; // per entity and event: where it is, as flags
+    std::optional<ecs::ComponentId> self_; // engine:self, if used
     // per event: what it carries to the rules, in pending_ and in deferred_
     std::vector<std::optional<float>> carried_, carrying_;
     std::vector<std::optional<std::uint32_t>> message_of_; // per event
@@ -210,7 +236,8 @@ class Game {
     std::vector<Due> due_;     // scene events still to be sent
     std::vector<SentEvent> sent_;
     // what rules and states asked for, applied at the end of the tick
-    std::vector<std::size_t> spawns_, scenes_;
+    std::vector<Spawn> spawns_;
+    std::vector<std::size_t> scenes_;
     std::vector<ecs::Entity> doomed_, spawned_, destroyed_;
 };
 

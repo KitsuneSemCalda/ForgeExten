@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -34,6 +35,14 @@ class World {
     }
 
     std::expected<void, WorldError> destroy(Entity entity);
+
+    // The live entity that has this index, if any.
+    std::optional<Entity> find(std::uint32_t index) const {
+        if (index < generations_.size() && live_[index] != 0) {
+            return Entity{index, generations_[index]};
+        }
+        return std::nullopt;
+    }
 
     std::expected<void, WorldError> add(Entity entity, ComponentId component,
                                         std::span<const float> values);
@@ -102,6 +111,7 @@ class World {
     void reserve(std::uint32_t new_capacity);
 
     std::vector<std::uint32_t> generations_;
+    std::vector<char> live_; // per index: created and not destroyed
     std::vector<std::uint32_t> free_;
     std::vector<AK::SparseSet> sets_;
     int iterating_ = 0;

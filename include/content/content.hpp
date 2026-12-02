@@ -16,6 +16,10 @@ namespace forgeexten::content {
 // The one component the engine defines: where an entity is, in meters.
 constexpr std::string_view position_component = "engine:position";
 
+// The other one: an entity's own id, one field, set by the engine when the
+// entity is created. An event can carry it to reach that entity.
+constexpr std::string_view self_component = "engine:self";
+
 using EventId = std::uint32_t;
 
 // A text field holds an index into Content::texts: it is there to be shown, and
@@ -123,14 +127,25 @@ struct EntityType {
 
 // What the world can do about an event.
 
-// Sends `event` to every entity of type `to`.
+// Who a rule's event reaches.
+enum class Reach : std::uint8_t {
+    type,    // every entity of the type `to`
+    emitter, // the entity that emitted the event
+    carried, // the entity whose id the event carries
+};
+
+// Sends `event` to entities. For `emitter` and `carried` the rule acts once for
+// each entity that emits the event, and `to` is not used.
 struct SendAction {
     EventId event;
     std::size_t to; // index into Content::entities
+    Reach reach = Reach::type;
 };
-// Creates one entity.
+// Creates one entity, at the position of the entity that emitted the event if
+// `at_emitter`. Then the rule acts once for each entity that emits it.
 struct SpawnAction {
     std::size_t type; // index into Content::entities
+    bool at_emitter = false;
 };
 // Adds a scene to the world, which keeps what it already has.
 struct SceneAction {
@@ -147,9 +162,16 @@ struct Rule {
     Action action;
 };
 
+// A value that an entity of a scene has instead of the one of its type.
+struct FieldValue {
+    FieldRef field;
+    float value;
+};
+
 struct SceneEntity {
     std::string name; // unique in the scene
     std::size_t type; // index into Content::entities
+    std::vector<FieldValue> values = {};
 };
 
 struct SceneEvent {

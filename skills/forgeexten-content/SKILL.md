@@ -115,7 +115,7 @@ register.entity("demo:ana", {
 })
 ```
 
-To give each character values of its own, register one type per character (`demo:ana`, `demo:bento`) and let them share machines. A machine that must announce who it is needs to be its own, since rules address types.
+To give each character values of its own, give them in the scene (see Entities of their own below), or register one type per character (`demo:ana`, `demo:bento`) and let them share machines. A rule that names a type reaches all of its entities; to reach one, see Reaching one entity.
 
 ## Rules of registration
 
@@ -137,11 +137,59 @@ To give each character values of its own, register one type per character (`demo
   - `send = event, to = type`: every entity of the type receives the event. `to` must have a machine.
   - `spawn = type`: one entity is created, in its initial state (which does not emit). It acts from the next tick.
   - `scene = name`: the scene's entities and events are added; what exists stays. It can be added again and again.
-  A rule cannot pick a single instance, and an `override` creates no new type. There is no limit on entities: a spawn or scene rule that feeds itself needs a `destroy` state to balance it.
+  `to` can instead be `"emitter"` or `"carried"`, and `spawn` can have `at = "emitter"`: see Reaching one entity. An `override` creates no new type. There is no limit on entities: a spawn or scene rule that feeds itself needs a `destroy` state to balance it.
 - `look = "package:name"` in `register.entity` (or `register.override.entity`) draws it with `models/name.glb` of that package. The file must exist at boot. See Appearance.
 - `register.system(name, { with, without, run })`: runs `run` every tick (60 per second) on every entity with all of `with` and none of `without`. Systems do not receive events.
 - `register.scene(name, { entities, events })`: `entities` is a list of `{ name, type }`, `events` an optional list of `{ tick, name, target }`, with `tick` counted from when the scene enters the world. Without `target`, the event reaches every entity whose current state accepts it. **The first registered scene starts the world**; others enter through rules.
-- Entities in a scene take the values of their type; there are no per-instance values.
+- Entities in a scene take the values of their type, except those they are given: see Entities of their own.
+
+## Entities of their own
+
+A scene entity can have values that differ from those of its type, in a `values` table shaped like `components`:
+
+```lua
+register.component("demo:hp", { left = 3 })
+register.entity("demo:wolf", { components = { ["demo:hp"] = {}, ["engine:position"] = {} } })
+register.scene("demo:field", { entities = {
+    { name = "wolf1", type = "demo:wolf", values = { ["engine:position"] = { x = 12, z = 4 } } },
+    { name = "wolf2", type = "demo:wolf", values = { ["demo:hp"] = { left = 9 } } },
+} })
+```
+
+- The type must already have the component, and the field must exist. A mod's override of the type still applies to every field the scene does not give.
+- A speed given here must be greater than zero, as everywhere.
+- Fields of a component have no order of their own: refer to a field by its name, never by its position in the table.
+- `engine:self` is the other engine component. Name it in `components` (`["engine:self"] = {}`) and the engine sets its one field, `id`, to the entity's own number when the entity is created. The scene cannot give it.
+
+## Reaching one entity
+
+A rule that names a type reaches all of its entities. Two more targets act once for each entity that emits the event, so entities that emit it in the same tick each get their own answer:
+
+- `send = event, to = "emitter"`: the entity that emitted the event receives `event`, with the number the emitter carried, if any.
+- `send = event, to = "carried"`: the entity whose `engine:self.id` the emitted event carries receives `event`. The state that emits must have `carry = "alias.field"`, and the field must hold an id (`engine:self.id`). An id that names no live entity reaches nobody.
+- `spawn = type, at = "emitter"`: the new entity starts at the `engine:position` of the entity that emitted the event. The spawned type and every type that emits the event need `engine:position`.
+
+```lua
+register.component("demo:aim", { target = 0 })
+register.machine("demo:hero_logic", {
+    with = { aim = "demo:aim" },
+    initial = "ready",
+    states = {
+        ready = { on = { ["demo:go"] = "swing" } },
+        swing = { emit = { name = "demo:swung", carry = "aim.target" } },
+    },
+})
+register.entity("demo:hero", {
+    components = { ["engine:self"] = {}, ["demo:aim"] = {} },
+    machine = "demo:hero_logic",
+})
+register.rule("demo:hit_lands", { on = "demo:swung", send = "demo:struck", to = "carried" })
+```
+
+- Each of these rules needs an entity that emits the event, or the boot fails. An event from outside (a scene, a player's choice) has no emitter and does not reach through them.
+- An entity takes part once a tick for each event: if it emits it again, the second time waits for the next tick, and a third in the same tick is lost.
+- An id is the entity's index. After an entity ceases to exist, its index can be given to a new one, so an id kept for long can reach the wrong entity. How a field comes to hold the id of another entity (a target) is up to the content: an entity can emit its own `engine:self.id` with `carry`, and a `send` rule hands it on to a field with `store`. With more than one entity of the type, the rule keeps the largest.
+- The id is a number: exact up to 16 777 215.
 
 ## Messages
 
@@ -196,7 +244,7 @@ Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
 - A model is a binary glTF 2.0 `.glb` with everything inside: triangle meshes, node transforms, base color and a PNG base color texture (at most 4096 pixels a side). Animations, other material properties, external files, sparse or compressed data and required extensions are not supported. Units are meters, +Y up.
 - `engine:position` is the one component the engine defines, with fields `x`, `y`, `z`. Use it without registering it: `components = { ["engine:position"] = { x = -4 } }`. Systems and states can `move` it. Without it, an entity stands in an automatic grid.
 - Without `look`, an entity is a cube colored by its type. The current state shades models and cubes.
-- Entities of one type start at the same position: use one type per place.
+- Entities of one type start at the same position unless the scene gives them another: see Entities of their own.
 
 ## Order inside a tick
 

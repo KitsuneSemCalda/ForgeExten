@@ -101,3 +101,19 @@ TEST_CASE("each honours the required and the excluded components") {
                [&](ecs::Entity entity) { visited.push_back(entity); });
     CHECK(visited == std::vector<ecs::Entity>{both});
 }
+
+TEST_CASE(
+    "find gives the live entity of an index, and nothing for the others") {
+    const std::size_t fields[] = {1};
+    ecs::World world(fields, 4);
+    CHECK(world.find(0) == std::nullopt); // never created
+    const ecs::Entity entity = world.create();
+    CHECK(world.find(entity.index) == entity);
+    REQUIRE(world.destroy(entity).has_value());
+    CHECK(world.find(entity.index) == std::nullopt);
+    const ecs::Entity reused = world.create();
+    CHECK(reused.index == entity.index);
+    CHECK(world.find(reused.index) == reused);
+    CHECK(world.find(reused.index) != entity); // the old handle is not alive
+    CHECK(world.find(1000) == std::nullopt);
+}

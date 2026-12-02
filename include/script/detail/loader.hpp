@@ -103,6 +103,8 @@ class Loader {
                        About about) const;
     content::Choice read_choice(const sol::object &value,
                                 const std::string &what);
+    // The checks of rules that act once for each entity that emits an event.
+    void check_reach();
     // The checks of a role that need every machine and rule to be in.
     void finish_role(content::Role &role);
 

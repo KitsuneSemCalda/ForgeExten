@@ -334,7 +334,8 @@ void Loader::rule(const sol::object &name_value,
     result.name = new_name(rules_, name_value, "rule name");
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"on", "send", "to", "spawn", "scene"});
+    reject_unknown_keys(table, name,
+                        {"on", "send", "to", "spawn", "at", "scene"});
     result.on = event_id(read_name(take(table, "on"), name + ".on"));
 
     const auto send = take(table, "send");
@@ -345,6 +346,10 @@ void Loader::rule(const sol::object &name_value,
     }
     if (is_nil(send) && !is_nil(take(table, "to"))) {
         fail(name + ".to only goes with send");
+    }
+    const auto at = take(table, "at");
+    if (is_nil(spawn) && !is_nil(at)) {
+        fail(name + ".at only goes with spawn");
     }
     const auto entity_type = [&](const sol::object &value,
                                  const std::string &what) {
@@ -358,15 +363,32 @@ void Loader::rule(const sol::object &name_value,
     if (!is_nil(send)) {
         const content::EventId event =
             event_id(read_name(send, name + ".send"));
-        const auto to = entity_type(take(table, "to"), name + ".to");
-        if (!content.entities[to].machine) {
-            fail(name + ".to: '" + content.entities[to].name +
-                 "' has no machine to receive events");
+        const auto to_value = take(table, "to");
+        // type names have a namespace, so these two cannot be one
+        const std::string to = read_string(to_value, name + ".to");
+        if (to == "emitter" || to == "carried") {
+            result.action =
+                content::SendAction{event, 0,
+                                    to == "emitter" ? content::Reach::emitter
+                                                    : content::Reach::carried};
+        } else {
+            const auto type = entity_type(to_value, name + ".to");
+            if (!content.entities[type].machine) {
+                fail(name + ".to: '" + content.entities[type].name +
+                     "' has no machine to receive events");
+            }
+            result.action = content::SendAction{event, type};
         }
-        result.action = content::SendAction{event, to};
     } else if (!is_nil(spawn)) {
-        result.action =
-            content::SpawnAction{entity_type(spawn, name + ".spawn")};
+        bool at_emitter = false;
+        if (!is_nil(at)) {
+            if (read_string(at, name + ".at") != "emitter") {
+                fail(name + ".at must be \"emitter\"");
+            }
+            at_emitter = true;
+        }
+        result.action = content::SpawnAction{
+            entity_type(spawn, name + ".spawn"), at_emitter};
     } else {
         const std::string target = read_string(scene, name + ".scene");
         const auto index = position_of(scenes_, target);
@@ -390,7 +412,7 @@ void Loader::scene(const sol::object &name_value,
     NameIndex locals;
     for (const auto &value : read_list(take(table, "entities"), entities)) {
         const Table entry = read_table(value, entities);
-        reject_unknown_keys(entry, entities, {"name", "type"});
+        reject_unknown_keys(entry, entities, {"name", "type", "values"});
         const std::string local =
             read_string(take(entry, "name"), entities + ".name");
         if (!is_identifier(local)) {
@@ -406,7 +428,33 @@ void Loader::scene(const sol::object &name_value,
         if (!index) {
             fail(entities + ": unknown entity '" + type + "'");
         }
-        result.entities.push_back({local, *index});
+        std::vector<content::FieldValue> values;
+        if (const auto given = take(entry, "values"); !is_nil(given)) {
+            const std::string where = entities + "." + local + ".values";
+            for (const auto &[component, fields] : read_table(given, where)) {
+                const ecs::ComponentId id = component_id(component, where);
+                if (std::ranges::find(content.entities[*index].components, id,
+                                      &content::ComponentValues::component) ==
+                    content.entities[*index].components.end()) {
+                    fail(where + ": " + type + " has no " + component);
+                }
+                if (component == content::self_component) {
+                    fail(where + ": the engine sets " + component);
+                }
+                const content::ComponentType &kind = content.components[id];
+                const std::string inside = where + "." + component;
+                for (const auto &[field, value] : read_table(fields, inside)) {
+                    const auto at = content::find_named(kind.fields, field);
+                    if (!at) {
+                        fail(inside + " has unknown key '" + field + "'");
+                    }
+                    values.push_back({{id, *at},
+                                      field_value(value, kind.fields[*at].type,
+                                                  inside + "." + field)});
+                }
+            }
+        }
+        result.entities.push_back({local, *index, std::move(values)});
     }
     if (const auto events = take(table, "events"); !is_nil(events)) {
         const std::string what = name + ".events";
@@ -736,7 +784,73 @@ void Loader::finish_role(content::Role &role) {
     }
 }
 
+void Loader::check_reach() {
+    const auto position = position_of(components_, content::position_component);
+    const auto self = position_of(components_, content::self_component);
+    const auto has = [&](const content::EntityType &type,
+                         std::optional<std::uint32_t> component) {
+        return component &&
+               std::ranges::find(type.components, *component,
+                                 &content::ComponentValues::component) !=
+                   type.components.end();
+    };
+    for (const content::Rule &rule : content.rules) {
+        const auto *send = std::get_if<content::SendAction>(&rule.action);
+        const auto *spawn = std::get_if<content::SpawnAction>(&rule.action);
+        const bool carried =
+            send != nullptr && send->reach == content::Reach::carried;
+        const bool at_emitter = spawn != nullptr && spawn->at_emitter;
+        if (!carried && !at_emitter &&
+            (send == nullptr || send->reach != content::Reach::emitter)) {
+            continue;
+        }
+        const std::string &event = content.events[rule.on];
+        bool emitted = false;
+        bool carries = false;
+        for (const content::EntityType &type : content.entities) {
+            if (!type.machine) {
+                continue;
+            }
+            for (const content::State &state :
+                 content.machines[*type.machine].states) {
+                if (state.emit != rule.on) {
+                    continue;
+                }
+                emitted = true;
+                carries = carries || state.carry.has_value();
+                if (at_emitter && !has(type, position)) {
+                    fail(rule.name + ": " + type.name + " emits '" + event +
+                         "' and needs " +
+                         std::string(content::position_component));
+                }
+            }
+        }
+        if (!emitted) {
+            fail(rule.name + ": no entity emits '" + event +
+                 "', and this rule reaches the entity that does");
+        }
+        if (carried && !carries) {
+            fail(rule.name + ": no state that emits '" + event +
+                 "' carries a value, so there is no id to reach");
+        }
+        if (carried &&
+            std::ranges::none_of(content.entities,
+                                 [&](const content::EntityType &type) {
+                                     return has(type, self);
+                                 })) {
+            fail(rule.name + ": no entity has " +
+                 std::string(content::self_component) +
+                 ", so none can be reached");
+        }
+        if (at_emitter && !has(content.entities[spawn->type], position)) {
+            fail(rule.name + ".spawn: " + content.entities[spawn->type].name +
+                 " needs " + std::string(content::position_component));
+        }
+    }
+}
+
 void Loader::finish() {
+    check_reach();
     for (content::Role &role : content.roles) {
         finish_role(role);
     }
@@ -778,6 +892,16 @@ void Loader::finish() {
             for (const content::ComponentValues &entry : entity.components) {
                 if (entry.component == speed.component) {
                     check(entry.values[speed.field], entity.name);
+                }
+            }
+        }
+        for (const content::Scene &scene : content.scenes) {
+            for (const content::SceneEntity &entity : scene.entities) {
+                for (const content::FieldValue &value : entity.values) {
+                    if (value.field.component == speed.component &&
+                        value.field.field == speed.field) {
+                        check(value.value, scene.name + "." + entity.name);
+                    }
                 }
             }
         }
@@ -840,20 +964,26 @@ void Loader::apply_components(content::EntityType &type,
     }
 }
 
-// engine:position comes into being the first time a script names it.
+// engine:position and engine:self come into being the first time a script
+// names them.
 ecs::ComponentId Loader::component_id(const std::string &name,
                                       const std::string &what) {
     if (const auto id = position_of(components_, name)) {
         return *id;
     }
-    if (name != content::position_component) {
+    if (name != content::position_component &&
+        name != content::self_component) {
         fail(what + ": unknown component '" + name + "'");
     }
-    content::ComponentType position{name, {}};
-    for (const char *axis : {"x", "y", "z"}) {
-        position.fields.push_back({axis, content::FieldType::number, 0.0f});
+    content::ComponentType engine{name, {}};
+    if (name == content::position_component) {
+        for (const char *axis : {"x", "y", "z"}) {
+            engine.fields.push_back({axis, content::FieldType::number, 0.0f});
+        }
+    } else {
+        engine.fields.push_back({"id", content::FieldType::number, 0.0f});
     }
-    append(components_, content.components, std::move(position));
+    append(components_, content.components, std::move(engine));
     return *position_of(components_, name);
 }
 
