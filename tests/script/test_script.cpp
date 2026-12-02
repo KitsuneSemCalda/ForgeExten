@@ -333,3 +333,38 @@ TEST_CASE("text fields are kept once and entities can have their own") {
     CHECK(content.texts ==
           std::vector<std::string>{"", "Silva", "Ana", "João"});
 }
+
+namespace {
+
+// A scene of many entities, named e1 to e5000, and what follows in `tail`.
+std::string big_scene(const std::string &extra_entity,
+                      const std::string &tail) {
+    return entity("") + R"lua(
+local list = {}
+for i = 1, 5000 do list[i] = { name = "e" .. i, type = "t:e" } end
+)lua" + extra_entity +
+           "register.scene('t:big', { entities = list, events = { " + tail +
+           " } })";
+}
+
+} // namespace
+
+TEST_CASE("a large scene finds its names and targets") {
+    const content::Content content = script::load_script(
+        header + big_scene("",
+                           "{ tick = 0, name = 't:go', target = 'e1' }, "
+                           "{ tick = 1, name = 't:go', target = 'e5000' }"));
+    REQUIRE(content.scenes[0].entities.size() == 5000);
+    REQUIRE(content.scenes[0].events.size() == 2);
+    CHECK(content.scenes[0].events[0].target == 0u);
+    CHECK(content.scenes[0].events[1].target == 4999u);
+}
+
+TEST_CASE("a large scene still refuses a repeated name and an unknown target") {
+    CHECK(
+        error_of(big_scene("list[5001] = { name = 'e1', type = 't:e' }\n", ""))
+            .find("name 'e1' is used twice") != std::string::npos);
+    CHECK(error_of(big_scene("", "{ tick = 0, name = 't:go', "
+                                 "target = 'e5001' }"))
+              .find("unknown target 'e5001'") != std::string::npos);
+}

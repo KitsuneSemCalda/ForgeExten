@@ -386,6 +386,8 @@ void Loader::scene(const sol::object &name_value,
     const Table table = read_table(definition, name);
     reject_unknown_keys(table, name, {"entities", "events"});
     const std::string entities = name + ".entities";
+    // the names of this scene, so that finding one does not scan them all
+    NameIndex locals;
     for (const auto &value : read_list(take(table, "entities"), entities)) {
         const Table entry = read_table(value, entities);
         reject_unknown_keys(entry, entities, {"name", "type"});
@@ -394,7 +396,8 @@ void Loader::scene(const sol::object &name_value,
         if (!is_identifier(local)) {
             fail(entities + ".name '" + local + "' must use a-z, 0-9 and _");
         }
-        if (content::find_named(result.entities, local)) {
+        if (!locals.insert(
+                local, static_cast<std::uint32_t>(result.entities.size()))) {
             fail(entities + ": name '" + local + "' is used twice");
         }
         const std::string type =
@@ -416,7 +419,7 @@ void Loader::scene(const sol::object &name_value,
                 std::nullopt};
             if (const auto target = take(entry, "target"); !is_nil(target)) {
                 const std::string local = read_string(target, what + ".target");
-                event.target = content::find_named(result.entities, local);
+                event.target = position_of(locals, local);
                 if (!event.target) {
                     fail(what + ": unknown target '" + local + "'");
                 }
