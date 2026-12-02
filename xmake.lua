@@ -99,3 +99,13 @@ target("tests")
     add_files("src/render/shaders/*.vert", "src/render/shaders/*.frag")
     set_rundir("$(projectdir)")
     add_tests("default")
+
+-- Timings of the hot paths, run by hand on a release build (ADR 0038).
+target("bench")
+    set_kind("binary")
+    set_default(false)
+    add_files("bench/*.cpp", "src/AK/*.cpp", "src/ecs/*.cpp", "src/content/*.cpp",
+              "src/script/*.cpp", "src/runtime/*.cpp", "src/net/interest.cpp")
+    add_includedirs("include")
+    add_packages("lua", "sol2", "spdlog")
+    set_rundir("$(projectdir)")
