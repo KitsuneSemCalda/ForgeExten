@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/font.hpp"
 #include "render/model.hpp"
 #include "render/view.hpp"
 #include "render/window.hpp"
@@ -25,10 +26,19 @@ class Renderer {
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
 
+    // Lets draw() put text over the picture, in the letters of `font`. Boot
+    // only: throws.
+    void use_font(const Font &font);
+
+    // The most vertices of text that one frame can draw.
+    static constexpr std::uint32_t max_text_vertices = 6 * 2048;
+
     // False on an error that drawing cannot recover from. Recreating the
     // swapchain after a resize, and growing past the capacity, allocate.
-    // Consecutive instances of one model are drawn together.
-    bool draw(std::span<const Instance> instances, const Matrix &camera);
+    // Consecutive instances of one model are drawn together. `text` is drawn
+    // over everything, if use_font() was called, up to max_text_vertices.
+    bool draw(std::span<const Instance> instances, const Matrix &camera,
+              std::span<const TextVertex> text = {});
 
     Size size() const;
 

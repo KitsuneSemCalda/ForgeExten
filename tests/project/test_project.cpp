@@ -105,4 +105,6 @@ TEST_CASE("the example in the content skill loads") {
     CHECK(content.machines.size() == 8);
     CHECK(content.rules.size() == 4);
     CHECK(content.scenes.size() == 3);
+    CHECK(content.hud.has_value());
+    CHECK(content.camera.has_value());
 }

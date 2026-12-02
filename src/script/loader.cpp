@@ -306,6 +306,39 @@ void Loader::machine(const sol::object &name_value,
     append(machines_, content.machines, std::move(result));
 }
 
+void Loader::hud(const sol::object &name_value, const sol::object &definition) {
+    const std::string name = read_name(name_value, "hud name");
+    if (package != nullptr && namespace_of(name) != package->name) {
+        fail("hud " + name + " must be in the namespace of its package");
+    }
+    if (content.hud) {
+        fail("hud " + name + ": a game has only one hud");
+    }
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"entity", "lines"});
+    content::Hud result;
+    result.name = name;
+    const std::string type =
+        read_string(take(table, "entity"), name + ".entity");
+    const auto index = position_of(entities_, type);
+    if (!index) {
+        fail(name + ".entity: unknown entity '" + type + "'");
+    }
+    if (!content.entities[*index].machine) {
+        fail(name + ".entity: '" + type + "' has no machine to read values of");
+    }
+    result.entity = *index;
+    const std::string what = name + ".lines";
+    for (const auto &item : read_list(take(table, "lines"), what)) {
+        result.lines.push_back(read_sentence(item, what));
+    }
+    if (result.lines.empty() || result.lines.size() > content::max_hud_lines) {
+        fail(what + " needs 1 to " + std::to_string(content::max_hud_lines) +
+             " lines");
+    }
+    content.hud = std::move(result);
+}
+
 void Loader::camera(const sol::object &name_value,
                     const sol::object &definition) {
     const std::string name = read_name(name_value, "camera name");
@@ -1058,6 +1091,15 @@ void Loader::check_reach() {
 }
 
 void Loader::finish() {
+    if (content.hud) {
+        const std::uint32_t machine =
+            *content.entities[content.hud->entity].machine;
+        for (content::Sentence &line : content.hud->lines) {
+            link_sentence(
+                line, "hud " + content.hud->name + ": ",
+                [&](std::uint32_t about) { return about == machine; });
+        }
+    }
     check_bodies();
     check_reach();
     check_controls();

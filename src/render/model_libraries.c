@@ -6,3 +6,7 @@
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #include <stb_image.h>
+
+/* The implementation of the library that bakes the letters of the HUD. */
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <stb_truetype.h>

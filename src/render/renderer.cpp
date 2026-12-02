@@ -24,6 +24,12 @@ constexpr unsigned char vertex_code[] = {
 constexpr unsigned char fragment_code[] = {
 #include "model.frag.spv.h"
 };
+constexpr unsigned char text_vertex_code[] = {
+#include "text.vert.spv.h"
+};
+constexpr unsigned char text_fragment_code[] = {
+#include "text.frag.spv.h"
+};
 
 constexpr std::uint64_t forever = std::numeric_limits<std::uint64_t>::max();
 constexpr vk::Format depth_format = vk::Format::eD32Sfloat;
@@ -106,6 +112,11 @@ struct Renderer::Impl {
     vk::raii::DescriptorSetLayout textures{nullptr};
     vk::raii::DescriptorPool descriptors{nullptr};
     std::vector<std::vector<Mesh>> meshes; // per model
+    // the text over the picture, once use_font() has been called
+    vk::raii::Pipeline text_pipeline{nullptr};
+    Image letters;
+    vk::raii::DescriptorSet letters_binding{nullptr};
+    Buffer text_buffer;
 
     void create_instance(bool validate);
     void create_device();
@@ -123,9 +134,12 @@ struct Renderer::Impl {
     Image upload(const Texture &texture);
     void create(std::uint32_t instance_capacity, bool validate,
                 std::span<const Model> models);
+    void use_font(const Font &font);
     void record(vk::Image image, vk::ImageView view,
-                std::span<const Instance> drawn, const Matrix &camera);
-    bool draw(std::span<const Instance> drawn, const Matrix &camera);
+                std::span<const Instance> drawn, const Matrix &camera,
+                std::uint32_t text_count);
+    bool draw(std::span<const Instance> drawn, const Matrix &camera,
+              std::span<const TextVertex> text);
 };
 
 void Renderer::Impl::create_instance(bool validate) {
@@ -439,12 +453,13 @@ void Renderer::Impl::create_textures_layout(std::span<const Model> models) {
         vk::ShaderStageFlagBits::eFragment);
     textures = vk::raii::DescriptorSetLayout(
         device, vk::DescriptorSetLayoutCreateInfo({}, texture));
+    // one more for the bitmap of the letters
     const vk::DescriptorPoolSize room(vk::DescriptorType::eCombinedImageSampler,
-                                      parts);
+                                      parts + 1);
     descriptors = vk::raii::DescriptorPool(
-        device,
-        vk::DescriptorPoolCreateInfo(
-            vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, parts, room));
+        device, vk::DescriptorPoolCreateInfo(
+                    vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
+                    parts + 1, room));
 }
 
 // Copies the texture through a staging buffer, and waits for it.
@@ -527,6 +542,92 @@ void Renderer::Impl::upload(const Model &model) {
     }
 }
 
+void Renderer::Impl::use_font(const Font &font) {
+    Texture bitmap;
+    bitmap.width = Font::atlas_side;
+    bitmap.height = Font::atlas_side;
+    bitmap.rgba.resize(font.atlas().size() * 4);
+    for (std::size_t i = 0; i < font.atlas().size(); ++i) {
+        // white letters, whose shape is the alpha
+        bitmap.rgba[4 * i] = bitmap.rgba[4 * i + 1] = bitmap.rgba[4 * i + 2] =
+            255;
+        bitmap.rgba[4 * i + 3] = font.atlas()[i];
+    }
+    letters = upload(bitmap);
+    const vk::DescriptorSetLayout layout = *textures;
+    letters_binding = std::move(
+        vk::raii::DescriptorSets(device, {*descriptors, layout}).front());
+    const vk::DescriptorImageInfo image(
+        *sampler, *letters.view, vk::ImageLayout::eShaderReadOnlyOptimal);
+    vk::WriteDescriptorSet write;
+    write.dstSet = *letters_binding;
+    write.descriptorCount = 1;
+    write.descriptorType = vk::DescriptorType::eCombinedImageSampler;
+    write.pImageInfo = &image;
+    device.updateDescriptorSets(write, {});
+
+    const auto shader = [this](std::span<const unsigned char> bytes) {
+        std::vector<std::uint32_t> code(bytes.size() / 4);
+        std::memcpy(code.data(), bytes.data(), code.size() * 4);
+        return vk::raii::ShaderModule(device,
+                                      vk::ShaderModuleCreateInfo({}, code));
+    };
+    const vk::raii::ShaderModule vertex = shader(text_vertex_code);
+    const vk::raii::ShaderModule fragment = shader(text_fragment_code);
+    const vk::PipelineShaderStageCreateInfo stages[] = {
+        {{}, vk::ShaderStageFlagBits::eVertex, *vertex, "main"},
+        {{}, vk::ShaderStageFlagBits::eFragment, *fragment, "main"}};
+    const vk::VertexInputBindingDescription binding(
+        0, sizeof(TextVertex), vk::VertexInputRate::eVertex);
+    const vk::VertexInputAttributeDescription attributes[] = {
+        {0, 0, vk::Format::eR32G32Sfloat, offsetof(TextVertex, position)},
+        {1, 0, vk::Format::eR32G32Sfloat, offsetof(TextVertex, uv)},
+        {2, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(TextVertex, color)}};
+    const vk::PipelineVertexInputStateCreateInfo input({}, binding, attributes);
+    const vk::PipelineInputAssemblyStateCreateInfo assembly(
+        {}, vk::PrimitiveTopology::eTriangleList);
+    const vk::PipelineViewportStateCreateInfo viewport({}, 1, nullptr, 1,
+                                                       nullptr);
+    vk::PipelineRasterizationStateCreateInfo raster;
+    raster.cullMode = vk::CullModeFlagBits::eNone;
+    raster.lineWidth = 1.0f;
+    const vk::PipelineMultisampleStateCreateInfo samples;
+    const vk::PipelineDepthStencilStateCreateInfo no_depth; // never tests
+    vk::PipelineColorBlendAttachmentState attachment;
+    attachment.blendEnable = true;
+    attachment.srcColorBlendFactor = vk::BlendFactor::eSrcAlpha;
+    attachment.dstColorBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+    attachment.colorBlendOp = vk::BlendOp::eAdd;
+    attachment.srcAlphaBlendFactor = vk::BlendFactor::eOne;
+    attachment.dstAlphaBlendFactor = vk::BlendFactor::eOneMinusSrcAlpha;
+    attachment.alphaBlendOp = vk::BlendOp::eAdd;
+    attachment.colorWriteMask =
+        vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+        vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA;
+    const vk::PipelineColorBlendStateCreateInfo blend({}, false, {},
+                                                      attachment);
+    const vk::DynamicState changing[] = {vk::DynamicState::eViewport,
+                                         vk::DynamicState::eScissor};
+    const vk::PipelineDynamicStateCreateInfo dynamic({}, changing);
+    const vk::PipelineRenderingCreateInfo formats(0, color_format,
+                                                  depth_format);
+    vk::GraphicsPipelineCreateInfo info;
+    info.pNext = &formats;
+    info.setStages(stages);
+    info.pVertexInputState = &input;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &samples;
+    info.pDepthStencilState = &no_depth;
+    info.pColorBlendState = &blend;
+    info.pDynamicState = &dynamic;
+    info.layout = *pipeline_layout;
+    text_pipeline = vk::raii::Pipeline(device, nullptr, info);
+    text_buffer = make_buffer(sizeof(TextVertex) * max_text_vertices,
+                              vk::BufferUsageFlagBits::eVertexBuffer);
+}
+
 void Renderer::Impl::create(std::uint32_t instance_capacity, bool validate,
                             std::span<const Model> models) {
     create_instance(validate);
@@ -564,7 +665,7 @@ void Renderer::Impl::create(std::uint32_t instance_capacity, bool validate,
 
 void Renderer::Impl::record(vk::Image image, vk::ImageView view,
                             std::span<const Instance> drawn,
-                            const Matrix &camera) {
+                            const Matrix &camera, std::uint32_t text_count) {
     // the recording calls of vk::raii do not throw
     const vk::raii::CommandBuffer &cmd = commands;
     const auto barrier =
@@ -641,6 +742,13 @@ void Renderer::Impl::record(vk::Image image, vk::ImageView view,
             cmd.drawIndexed(mesh.count, end - first, 0, 0, first);
         }
     }
+    if (text_count > 0) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, *text_pipeline);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+                               *pipeline_layout, 0, *letters_binding, {});
+        cmd.bindVertexBuffers(0, *text_buffer.buffer, offset);
+        cmd.draw(text_count, 1, 0, 0);
+    }
     cmd.endRendering();
 
     if (window != nullptr) {
@@ -674,8 +782,8 @@ void Renderer::Impl::record(vk::Image image, vk::ImageView view,
 
 // One frame in flight. A frame goes through the C functions of the vk::raii
 // dispatchers, which return a result instead of throwing.
-bool Renderer::Impl::draw(std::span<const Instance> drawn,
-                          const Matrix &camera) {
+bool Renderer::Impl::draw(std::span<const Instance> drawn, const Matrix &camera,
+                          std::span<const TextVertex> text) {
     const auto &vkd = *device.getDispatcher();
     const auto &vkq = *queue.getDispatcher();
     const VkDevice raw = static_cast<VkDevice>(*device);
@@ -724,6 +832,17 @@ bool Renderer::Impl::draw(std::span<const Instance> drawn,
     if (count > 0) {
         std::memcpy(instances.mapped, drawn.data(), drawn.size_bytes());
     }
+    // text is drawn only after use_font(); what does not fit is left out
+    std::uint32_t text_count = 0;
+    if (*text_pipeline) {
+        text_count = static_cast<std::uint32_t>(
+            std::min<std::size_t>(text.size(), max_text_vertices));
+        text_count -= text_count % 3; // whole triangles
+        if (text_count > 0) {
+            std::memcpy(text_buffer.mapped, text.data(),
+                        std::size_t{text_count} * sizeof(TextVertex));
+        }
+    }
 
     std::uint32_t index = 0;
     vk::Image image = *target.image;
@@ -754,7 +873,7 @@ bool Renderer::Impl::draw(std::span<const Instance> drawn,
             VK_SUCCESS) {
         return false;
     }
-    record(image, view, drawn, camera);
+    record(image, view, drawn, camera, text_count);
     if (vkd.vkEndCommandBuffer(cmd) != VK_SUCCESS) {
         return false;
     }
@@ -819,8 +938,11 @@ Renderer::~Renderer() {
     }
 }
 
-bool Renderer::draw(std::span<const Instance> instances, const Matrix &camera) {
-    return impl_->draw(instances, camera);
+void Renderer::use_font(const Font &font) { impl_->use_font(font); }
+
+bool Renderer::draw(std::span<const Instance> instances, const Matrix &camera,
+                    std::span<const TextVertex> text) {
+    return impl_->draw(instances, camera, text);
 }
 
 Size Renderer::size() const { return impl_->extent; }

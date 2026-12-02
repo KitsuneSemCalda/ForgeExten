@@ -100,6 +100,9 @@ class Game {
     // game's controls name. None without controls or without such an entity.
     std::optional<ecs::Entity> controlled();
 
+    // The entity the hud is about: the first, by index, of its type.
+    std::optional<ecs::Entity> hud_entity();
+
     // Where the window's camera looks: the position of the first entity, by
     // index, of the type that the camera follows. None without a camera or
     // without such an entity.

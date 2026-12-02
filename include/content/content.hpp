@@ -273,6 +273,16 @@ struct Camera {
     float range;
 };
 
+constexpr std::size_t max_hud_lines = 8;
+
+// Lines of text in a corner of the window about the first entity, by index, of
+// a type, with the values it has now. A line is written like a message.
+struct Hud {
+    std::string name;
+    std::size_t entity; // index into Content::entities
+    std::vector<Sentence> lines;
+};
+
 constexpr std::size_t max_choice_options = 9;
 
 // What a player can answer: `send` goes to every entity, as from outside.
@@ -320,6 +330,7 @@ struct Content {
     std::optional<Calendar> calendar;
     std::optional<Controls> controls;
     std::optional<Camera> camera;
+    std::optional<Hud> hud;
     std::vector<Contact> contacts;
     std::vector<Role> roles;
 };

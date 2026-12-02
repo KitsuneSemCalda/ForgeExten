@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, round bodies that touch and push, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, round bodies that touch and push, a camera and text on the screen, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -266,6 +266,17 @@ register.contact("demo:bump", { a = "demo:fighter", b = "demo:fighter", event = 
 ```lua
 register.camera("demo:camera", { follow = "demo:walker", range = 14 })
 ```
+
+## Hud
+
+`register.hud(name, { entity, lines })` shows lines of text in the top left corner of the window, about the first entity, by index, of the type `entity`, which needs a machine. One per game. Each line is written like a message: `{field}` is replaced by that field's value now and `{field%}` by the value times 100, from 1 to 8 lines of at most 160 bytes, each field in exactly one component of the entity. Only `run --window` shows it, and nothing shows while no entity of the type exists.
+
+```lua
+register.hud("demo:hud", { entity = "demo:walker", lines = { "Step: {speed}", "Position z: {z}" } })
+```
+
+- The letters are Latin-1 (accents of Portuguese, French, Spanish and so on); any other character shows as `?`. Write the text in UTF-8.
+- The font is Liberation Sans, under the SIL Open Font License. `ForgeExten licenses` prints the notice that goes with the executable.
 
 ## Messages
 

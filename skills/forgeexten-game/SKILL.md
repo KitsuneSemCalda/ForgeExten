@@ -13,6 +13,7 @@ cd my_game
 ForgeExten run              # runs ./packages until interrupted
 ForgeExten run --ticks 600  # runs 600 ticks at once and stops
 ForgeExten play             # plays a role, asking choices in the terminal
+ForgeExten licenses         # prints the license of the embedded font
 ```
 
 ```
@@ -55,4 +56,4 @@ Each package has its own Lua state: globals are not shared between packages. Onl
 
 ## Not available yet
 
-Input and audio do not exist. A game today is a world of scripted scenes that logs to the terminal, and `ForgeExten run --window` draws it. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.
+Audio does not exist. Input is the choices of `play` in the terminal and, in `ForgeExten run --window`, the keys of `register.controls`. A game today is a world of scripted scenes that logs to the terminal, and `ForgeExten run --window` draws it, with a camera and lines of text if the content registers them. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.

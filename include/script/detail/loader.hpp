@@ -54,6 +54,9 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    // The lines of text about an entity that the window shows.
+    void hud(const sol::object &name_value, const sol::object &definition);
+
     // Which entity the window's camera follows.
     void camera(const sol::object &name_value, const sol::object &definition);
 

@@ -354,3 +354,62 @@ TEST_CASE("a window is drawn on and survives a resize") {
     }
     SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
 }
+
+TEST_CASE("text is drawn over the picture, and only after the font is given") {
+    const render::Size size{160, 64};
+    const render::Matrix camera =
+        render::view_projection(render::Frame{}, 160.0f / 64.0f);
+    const render::Font font;
+    std::vector<render::TextVertex> text;
+    text.reserve(render::Renderer::max_text_vertices);
+    font.layout("HUD 100", 4.0f, 4.0f, 32.0f, size, {1.0f, 1.0f, 0.0f, 1.0f},
+                text, render::Renderer::max_text_vertices);
+    REQUIRE(text.size() >= 6 * 6);
+
+    const auto lit = [&](const std::vector<std::uint8_t> &pixels) {
+        // pixels that are neither the clear color nor close to it
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < pixels.size(); i += 4) {
+            const int red = pixels[i];
+            const int green = pixels[i + 1];
+            count += red > 128 && green > 128; // yellow: the text
+        }
+        return count;
+    };
+
+    render::Renderer renderer(size, 1, true);
+    CHECK(renderer.validating());
+    // before use_font, text is left out
+    REQUIRE(renderer.draw({}, camera, text));
+    CHECK(lit(renderer.pixels()) == 0);
+
+    renderer.use_font(font);
+    REQUIRE(renderer.draw({}, camera, text));
+    const auto yellow = lit(renderer.pixels());
+    CHECK(yellow > 150); // letters 32 pixels tall cover far more than this
+    // the middle of the picture, away from the text, is the clear color
+    const std::vector<std::uint8_t> pixels = renderer.pixels();
+    const std::size_t corner =
+        ((size.height - 2) * size.width + size.width - 2) * 4;
+    CHECK(pixels[corner] < 40);
+    CHECK(pixels[corner + 1] < 40);
+    // the same text twice is the same picture
+    REQUIRE(renderer.draw({}, camera, text));
+    CHECK(lit(renderer.pixels()) == yellow);
+    // no text, no letters again
+    REQUIRE(renderer.draw({}, camera));
+    CHECK(lit(renderer.pixels()) == 0);
+    CHECK(renderer.validation_messages() == 0);
+}
+
+TEST_CASE("text past the limit is cut and does not break the frame") {
+    render::Renderer renderer(render::Size{64, 64}, 1, true);
+    const render::Font font;
+    renderer.use_font(font);
+    std::vector<render::TextVertex> text(
+        render::Renderer::max_text_vertices * 2,
+        render::TextVertex{{0, 0}, {0, 0}, {1, 1, 1, 1}});
+    REQUIRE(renderer.draw({}, render::view_projection(render::Frame{}, 1.0f),
+                          text));
+    CHECK(renderer.validation_messages() == 0);
+}

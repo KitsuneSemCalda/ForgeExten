@@ -534,6 +534,20 @@ std::optional<ecs::Entity> Game::controlled() {
     return first;
 }
 
+std::optional<ecs::Entity> Game::hud_entity() {
+    if (!content_.hud) {
+        return std::nullopt;
+    }
+    std::optional<ecs::Entity> first;
+    const ecs::ComponentId required[] = {type_component(content_.hud->entity)};
+    world_.each(required, {}, [&](ecs::Entity entity) {
+        if (!first || entity.index < first->index) {
+            first = entity;
+        }
+    });
+    return first;
+}
+
 std::optional<std::array<float, 3>> Game::camera_target() {
     if (!content_.camera || !position_) {
         return std::nullopt;

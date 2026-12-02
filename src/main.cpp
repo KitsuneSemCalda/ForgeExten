@@ -1,4 +1,5 @@
 #include "project/project.hpp"
+#include "render/font.hpp"
 #include "render/renderer.hpp"
 #include "runtime/game.hpp"
 #include "runtime/play.hpp"
@@ -156,6 +157,11 @@ class Display {
             radius_.push_back(model.radius);
         }
         reserve(game.world().capacity());
+        if (game.content().hud) {
+            font_.emplace();
+            renderer_.use_font(*font_);
+            text_.reserve(render::Renderer::max_text_vertices);
+        }
     }
 
     // False when the window was closed or can no longer be drawn.
@@ -191,8 +197,9 @@ class Display {
                                  ? 1.0f
                                  : static_cast<float>(size.width) /
                                        static_cast<float>(size.height);
-        if (!renderer_.draw(instances_,
-                            render::view_projection(frame_, aspect))) {
+        write_hud(game);
+        if (!renderer_.draw(instances_, render::view_projection(frame_, aspect),
+                            text_)) {
             spdlog::error("rendering failed");
             failed_ = true;
             return false;
@@ -203,6 +210,36 @@ class Display {
     bool failed() const { return failed_; }
 
   private:
+    // The lines of the hud, with the values of now, in the top left corner and
+    // over a shadow so that they can be read over any picture.
+    void write_hud(runtime::Game &game) {
+        text_.clear();
+        if (!font_) {
+            return;
+        }
+        const auto entity = game.hud_entity();
+        if (!entity) {
+            return;
+        }
+        const content::Hud &hud = *game.content().hud;
+        const render::Size size = renderer_.size();
+        constexpr float height = 24.0f;
+        float y = 16.0f;
+        for (const content::Sentence &line : hud.lines) {
+            line_.clear();
+            game.describe(line, *entity, static_cast<std::uint32_t>(hud.entity),
+                          line_);
+            const std::string_view text(line_.data(), line_.size());
+            font_->layout(text, 18.0f, y + 2.0f, height, size,
+                          {0.0f, 0.0f, 0.0f, 0.8f}, text_,
+                          render::Renderer::max_text_vertices);
+            font_->layout(text, 16.0f, y, height, size,
+                          {1.0f, 1.0f, 1.0f, 1.0f}, text_,
+                          render::Renderer::max_text_vertices);
+            y += height + 6.0f;
+        }
+    }
+
     void reserve(std::uint32_t capacity) {
         views_.reserve(capacity);
         instances_.reserve(capacity);
@@ -214,6 +251,9 @@ class Display {
     std::vector<render::Instance> instances_;
     std::vector<float> radius_; // per model
     render::Frame frame_;
+    std::optional<render::Font> font_;     // only with a hud
+    std::vector<render::TextVertex> text_; // the hud, as drawn
+    fmt::memory_buffer line_;
     std::uint32_t cells_ = 1;
     bool failed_ = false;
 };
@@ -431,6 +471,7 @@ void log_usage() {
     spdlog::info("       ForgeExten play [--role name] [--ticks N] "
                  "[packages directory]");
     spdlog::info("       ForgeExten skills install");
+    spdlog::info("       ForgeExten licenses");
 }
 
 } // namespace
@@ -447,6 +488,12 @@ int main(int argc, char **argv) {
     }
     if (command == "run") {
         return run(argc - 2, argv + 2);
+    }
+    if (command == "licenses" && argc == 2) {
+        // the font of the HUD asks that its license goes with the executable
+        std::cout << "Liberation Sans Regular 2.1.5, embedded unmodified.\n\n"
+                  << render::font_license();
+        return 0;
     }
     if (command == "skills" && argc == 3 &&
         std::string_view(argv[2]) == "install") {
