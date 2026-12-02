@@ -189,6 +189,8 @@ TEST_CASE("random bytes never break a decoder") {
     net::KeyEvent key;
     net::Snapshot snapshot;
     snapshot.pieces.reserve(net::max_pieces);
+    net::Delta delta;
+    net::Ack ack;
     for (int i = 0; i < 20000; ++i) {
         bytes.resize(random() % 1400);
         for (auto &byte : bytes) {
@@ -204,7 +206,11 @@ TEST_CASE("random bytes never break a decoder") {
         (void)net::decode(bytes, refusal);
         (void)net::decode(bytes, key);
         (void)net::decode(bytes, snapshot);
+        (void)net::decode(bytes, delta);
+        (void)net::decode(bytes, ack);
         CHECK(snapshot.pieces.size() <= net::max_pieces);
+        CHECK(delta.changed.size() <= net::max_pieces);
+        CHECK(delta.removed.size() <= net::max_pieces);
     }
 }
 
@@ -464,4 +470,56 @@ TEST_CASE("each tick tells one share of the players, each every third tick") {
         phases.insert(ticks[0] % 3);
     }
     CHECK(phases.size() >= 2); // not all on the same tick
+}
+
+TEST_CASE(
+    "a player of a world that is mostly still is told little, and right") {
+    net::ServerOptions options;
+    options.snapshot_every = 1;
+    Rig rig(options);
+    const auto rock =
+        content::find_named(rig.game.content().entities, "t:rock").value();
+    for (int i = 0; i < 40; ++i) {
+        rig.game.spawn(rock);
+    }
+    const content::Content content = content_of(world);
+    net::Client client(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&client}, [&] {
+        return client.state() == net::Client::State::joined;
+    }));
+    // let it walk, so that one thing moves among forty-two that do not
+    client.press(content::Key::w, true);
+    for (int i = 0; i < 300; ++i) {
+        rig.step({&client});
+    }
+    const net::Server::Stats stats = rig.server.stats();
+    MESSAGE("whole " << stats.snapshots << ", deltas " << stats.deltas
+                     << ", bytes " << stats.bytes);
+    CHECK(stats.snapshots >= 1);
+    CHECK(stats.deltas > 100);
+    // the whole of 42 things is 850 bytes: what was sent is a fraction of that
+    const double each = static_cast<double>(stats.bytes) /
+                        static_cast<double>(stats.snapshots + stats.deltas);
+    CHECK(each < 850.0 / 4.0);
+
+    // and what the player has is what the world has near it
+    const auto position =
+        content::find_named(rig.game.content().components, "engine:position")
+            .value();
+    const auto player = rig.game.world().find(client.self()).value();
+    const float z = rig.game.world().value(player, position, 2);
+    REQUIRE(z > 1.0f);
+    std::vector<net::Piece> view;
+    REQUIRE(rig.until({&client}, [&] {
+        for (const net::Piece &piece : client.snapshot().pieces) {
+            if (piece.id == client.self()) {
+                // within one tick of the position the world has now
+                return std::abs(piece.position[2] -
+                                rig.game.world().value(player, position, 2)) <
+                       0.5f;
+            }
+        }
+        return false;
+    }));
+    CHECK(client.snapshot().pieces.size() == 42);
 }

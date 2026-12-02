@@ -23,7 +23,9 @@ enum class Kind : std::uint8_t {
     welcome = 2,  // server to client, answers hello
     refuse = 3,   // server to client, answers hello
     key = 4,      // client to server
-    snapshot = 5, // server to client
+    snapshot = 5, // server to client: everything near
+    delta = 6,    // server to client: what changed since a snapshot of ours
+    ack = 7,      // client to server: the newest snapshot it has
 };
 
 enum class Refusal : std::uint8_t {
@@ -60,6 +62,20 @@ struct Snapshot {
     std::vector<Piece> pieces; // at most max_pieces
 };
 
+// What changed since the snapshot of tick `baseline`, which the client has: the
+// pieces that are new or different, and the ids of those that are gone.
+struct Delta {
+    std::uint64_t tick = 0;
+    std::uint64_t baseline = 0;
+    std::vector<Piece> changed;         // at most max_pieces
+    std::vector<std::uint32_t> removed; // at most max_pieces
+};
+
+// The newest snapshot or delta that the client could use, by its tick.
+struct Ack {
+    std::uint64_t tick = 0;
+};
+
 // The kind of a message, if its first byte names one.
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes);
 
@@ -71,6 +87,8 @@ void encode(const Welcome &message, std::vector<std::uint8_t> &out);
 void encode(Refusal reason, std::vector<std::uint8_t> &out);
 void encode(const KeyEvent &message, std::vector<std::uint8_t> &out);
 void encode(const Snapshot &message, std::vector<std::uint8_t> &out);
+void encode(const Delta &message, std::vector<std::uint8_t> &out);
+void encode(const Ack &message, std::vector<std::uint8_t> &out);
 
 bool decode(std::span<const std::uint8_t> bytes, Hello &out);
 bool decode(std::span<const std::uint8_t> bytes, Welcome &out);
@@ -78,6 +96,8 @@ bool decode(std::span<const std::uint8_t> bytes, Refusal &out);
 bool decode(std::span<const std::uint8_t> bytes, KeyEvent &out);
 // `out.pieces` keeps its capacity: reserve max_pieces and nothing allocates.
 bool decode(std::span<const std::uint8_t> bytes, Snapshot &out);
+bool decode(std::span<const std::uint8_t> bytes, Delta &out);
+bool decode(std::span<const std::uint8_t> bytes, Ack &out);
 
 // A number that is the same for the same content, so that a client and a
 // server that loaded different games refuse each other.

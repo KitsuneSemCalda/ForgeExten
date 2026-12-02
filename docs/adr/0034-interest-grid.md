@@ -40,7 +40,7 @@ The cost for each player is 5 to 6 microseconds, mostly the choice of the neares
 
 - At 6000 entities the grid is not faster than the scan.
 - The share of the players for each tick is fixed by the place of the peer: some ticks may have more players than others.
-- Snapshots are still full (ADR 0033): the next thing for bandwidth is sending only what changed, which needs the player to say what it has received.
+- Snapshots were still whole: **lifted by [ADR 0035](0035-deltas.md)**, which sends only what changed.
 - A thing that left between the look and the share is shown once more.
 - One thread.
 

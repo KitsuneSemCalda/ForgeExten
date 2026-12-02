@@ -63,7 +63,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::snapshot)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::ack)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -111,6 +111,103 @@ void encode(const Snapshot &message, std::vector<std::uint8_t> &out) {
             put_float(out, axis);
         }
     }
+}
+
+namespace {
+
+void put_piece(std::vector<std::uint8_t> &out, const Piece &piece) {
+    put(out, piece.id, 4);
+    put(out, piece.type, 2);
+    put(out, piece.state, 2);
+    for (const float axis : piece.position) {
+        put_float(out, axis);
+    }
+}
+
+// False for a position no camera could use.
+bool get_piece(Reader &reader, Piece &piece) {
+    piece.id = static_cast<std::uint32_t>(reader.get(4));
+    piece.type = static_cast<std::uint16_t>(reader.get(2));
+    piece.state = static_cast<std::uint16_t>(reader.get(2));
+    for (float &axis : piece.position) {
+        axis = reader.get_float();
+        if (!usable(axis)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void encode(const Delta &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::delta), 1);
+    put(out, message.tick, 8);
+    put(out, message.baseline, 8);
+    const std::size_t changed = std::min(message.changed.size(), max_pieces);
+    const std::size_t removed = std::min(message.removed.size(), max_pieces);
+    put(out, changed, 1);
+    put(out, removed, 1);
+    for (std::size_t i = 0; i < changed; ++i) {
+        put_piece(out, message.changed[i]);
+    }
+    for (std::size_t i = 0; i < removed; ++i) {
+        put(out, message.removed[i], 4);
+    }
+}
+
+void encode(const Ack &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::ack), 1);
+    put(out, message.tick, 8);
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Ack &out) {
+    auto reader = open(bytes, Kind::ack, 8);
+    if (!reader) {
+        return false;
+    }
+    out.tick = reader->get(8);
+    return true;
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Delta &out) {
+    // the kind, two ticks and two counts come first
+    constexpr std::size_t head = 1 + 8 + 8 + 1 + 1;
+    if (bytes.size() < head ||
+        bytes[0] != static_cast<std::uint8_t>(Kind::delta)) {
+        return false;
+    }
+    const std::size_t changed = bytes[17];
+    const std::size_t removed = bytes[18];
+    if (changed > max_pieces || removed > max_pieces ||
+        bytes.size() != head + changed * piece_size + removed * 4) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(1);
+    const std::uint64_t tick = reader.get(8);
+    const std::uint64_t baseline = reader.get(8);
+    reader.get(2);
+    std::array<Piece, max_pieces> pieces;
+    for (std::size_t i = 0; i < changed; ++i) {
+        if (!get_piece(reader, pieces[i])) {
+            return false;
+        }
+    }
+    // a delta that goes back in time is not one
+    if (baseline >= tick) {
+        return false;
+    }
+    out.tick = tick;
+    out.baseline = baseline;
+    out.changed.assign(pieces.begin(), pieces.begin() + changed);
+    out.removed.clear();
+    for (std::size_t i = 0; i < removed; ++i) {
+        out.removed.push_back(static_cast<std::uint32_t>(reader.get(4)));
+    }
+    return true;
 }
 
 bool decode(std::span<const std::uint8_t> bytes, Hello &out) {

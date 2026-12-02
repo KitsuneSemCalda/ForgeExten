@@ -1,5 +1,6 @@
 #include "net/server.hpp"
 
+#include "net/delta.hpp"
 #include "net/interest.hpp"
 
 #include <enet/enet.h>
@@ -32,6 +33,7 @@ struct Server::Impl {
         bool used = false;
         ecs::Entity entity{};
         enet_uint32 since = 0; // when the peer connected
+        DeltaSender sender;
     };
 
     runtime::Game &game;
@@ -42,6 +44,7 @@ struct Server::Impl {
     std::vector<Player> players; // by the id of the peer
     std::size_t joined = 0;
     std::uint64_t malformed = 0;
+    Server::Stats stats;
     unsigned ticks_since = 0;
 
     std::vector<std::uint8_t> bytes;
@@ -99,6 +102,7 @@ struct Server::Impl {
         player.entity = game.spawn(game.content().controls->entity);
         player.joined = true;
         ++joined;
+        player.sender.reset();
         const Welcome welcome{player.entity.index, game.now()};
         encode(welcome, bytes);
         send(peer, reliable_channel, ENET_PACKET_FLAG_RELIABLE);
@@ -108,11 +112,21 @@ struct Server::Impl {
     void on_receive(ENetPeer *peer, enet_uint8 channel,
                     std::span<const std::uint8_t> message) {
         Player &player = players[peer->incomingPeerID];
+        const auto kind = kind_of(message);
+        // only the news that a snapshot arrived goes the unreliable way
+        if (channel == snapshot_channel) {
+            Ack ack;
+            if (kind == Kind::ack && player.joined && decode(message, ack)) {
+                player.sender.acknowledge(ack.tick);
+            } else {
+                ++malformed;
+            }
+            return;
+        }
         if (channel != reliable_channel) {
             ++malformed;
             return;
         }
-        const auto kind = kind_of(message);
         if (kind == Kind::hello) {
             on_hello(peer, player, message);
         } else if (kind == Kind::key && player.joined) {
@@ -195,7 +209,7 @@ struct Server::Impl {
     // What was seen at the last look() is told to the player of peer `p`. A
     // thing that has gone since is still in it: the next one will not have it.
     void tell(std::size_t p) {
-        const Player &player = players[p];
+        Player &player = players[p];
         if (!player.joined || player.entity.index >= slot_of.size() ||
             slot_of[player.entity.index] == 0xffffffffu) {
             return;
@@ -210,7 +224,9 @@ struct Server::Impl {
             return;
         }
         snapshot.tick = game.now();
-        encode(snapshot, bytes);
+        const bool as_delta = player.sender.make(snapshot, bytes);
+        ++(as_delta ? stats.deltas : stats.snapshots);
+        stats.bytes += bytes.size();
         send(&host->peers[p], snapshot_channel, 0);
     }
 
@@ -276,6 +292,7 @@ Server::~Server() = default;
 std::uint16_t Server::port() const { return impl_->port; }
 std::size_t Server::players() const { return impl_->joined; }
 std::uint64_t Server::malformed() const { return impl_->malformed; }
+Server::Stats Server::stats() const { return impl_->stats; }
 void Server::poll() { impl_->poll(); }
 void Server::after_tick() { impl_->after_tick(); }
 

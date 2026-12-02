@@ -39,6 +39,14 @@ class Server {
     // How many packets were not messages of ours, since the start.
     std::uint64_t malformed() const;
 
+    // What was sent as snapshots since the start.
+    struct Stats {
+        std::uint64_t snapshots = 0; // whole
+        std::uint64_t deltas = 0;
+        std::uint64_t bytes = 0; // of both
+    };
+    Stats stats() const;
+
     // Takes what has arrived: players that join, leave or press keys. Call it
     // between ticks.
     void poll();

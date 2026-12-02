@@ -1,5 +1,7 @@
 #include "net/client.hpp"
 
+#include "net/delta.hpp"
+
 #include <enet/enet.h>
 #include <spdlog/spdlog.h>
 
@@ -10,6 +12,7 @@ namespace forgeexten::net {
 namespace {
 
 constexpr enet_uint8 reliable_channel = 0;
+constexpr enet_uint8 snapshot_channel = 1;
 constexpr int max_events_per_poll = 1024;
 
 } // namespace
@@ -21,7 +24,7 @@ struct Client::Impl {
     std::optional<Refusal> refusal;
     std::uint32_t self = 0;
     std::uint32_t fingerprint_ = 0;
-    Snapshot snapshot;
+    DeltaReceiver receiver;
     std::vector<std::uint8_t> bytes;
 
     ~Impl() {
@@ -34,11 +37,10 @@ struct Client::Impl {
         enet_deinitialize();
     }
 
-    void send(enet_uint32 flags) {
+    void send(enet_uint8 channel, enet_uint32 flags) {
         ENetPacket *packet =
             enet_packet_create(bytes.data(), bytes.size(), flags);
-        if (packet != nullptr &&
-            enet_peer_send(peer, reliable_channel, packet) < 0) {
+        if (packet != nullptr && enet_peer_send(peer, channel, packet) < 0) {
             enet_packet_destroy(packet);
         }
     }
@@ -46,7 +48,6 @@ struct Client::Impl {
     void on_receive(std::span<const std::uint8_t> message) {
         Welcome welcome;
         Refusal reason;
-        Snapshot received;
         switch (kind_of(message).value_or(Kind::hello)) {
         case Kind::welcome:
             if (state == State::connecting && decode(message, welcome)) {
@@ -61,12 +62,14 @@ struct Client::Impl {
             }
             break;
         case Kind::snapshot:
+        case Kind::delta:
             if (state == State::joined) {
-                received.pieces.reserve(max_pieces);
-                // an older snapshot that arrives late is not newer news
-                if (decode(message, received) &&
-                    received.tick >= snapshot.tick) {
-                    snapshot = std::move(received);
+                // older news that arrives late, and a delta of a snapshot that
+                // was never had, are left out; the rest is answered with the
+                // tick that the server may now count on
+                if (const auto tick = receiver.receive(message)) {
+                    encode(Ack{*tick}, bytes);
+                    send(snapshot_channel, 0);
                 }
             }
             break;
@@ -83,7 +86,7 @@ struct Client::Impl {
             switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT:
                 encode(Hello{protocol_version, fingerprint_}, bytes);
-                send(ENET_PACKET_FLAG_RELIABLE);
+                send(reliable_channel, ENET_PACKET_FLAG_RELIABLE);
                 break;
             case ENET_EVENT_TYPE_RECEIVE:
                 on_receive({event.packet->data, event.packet->dataLength});
@@ -123,7 +126,6 @@ Client::Client(const content::Content &content, const std::string &host,
         throw std::runtime_error("cannot connect");
     }
     impl.bytes.reserve(1 + 8 + 1 + max_pieces * 20);
-    impl.snapshot.pieces.reserve(max_pieces);
 }
 
 Client::~Client() = default;
@@ -131,7 +133,7 @@ Client::~Client() = default;
 Client::State Client::state() const { return impl_->state; }
 std::optional<Refusal> Client::refusal() const { return impl_->refusal; }
 std::uint32_t Client::self() const { return impl_->self; }
-const Snapshot &Client::snapshot() const { return impl_->snapshot; }
+const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
 void Client::poll() { impl_->poll(); }
 
 bool Client::press(content::Key key, bool down) {
@@ -139,7 +141,7 @@ bool Client::press(content::Key key, bool down) {
         return false;
     }
     encode(KeyEvent{key, down}, impl_->bytes);
-    impl_->send(ENET_PACKET_FLAG_RELIABLE);
+    impl_->send(reliable_channel, ENET_PACKET_FLAG_RELIABLE);
     return true;
 }
 
