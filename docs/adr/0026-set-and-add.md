@@ -32,7 +32,7 @@
 - A sequence of effects takes one state and one tick each.
 - Values are floats: repeated adds can lose precision or overflow to infinity. Nothing checks it in the loop.
 - Allowed in a system only by lifting the boot error, which would tie the result to the tick rate.
-- The realm fixture still uses the old workarounds. It was not changed.
+- The realm fixture now uses `set` for every instant move, so the speed fields `at_once` and `instant` (a million, in eight components) are gone. Its log over 216 000 ticks, 9 127 693 lines, is byte for byte the same, and the time did not change. It uses no `add`: its eating, spending and clocks are moves that last, and adding a price instead would change the game. Constants for `when` (`zero`, `full`, `one`) still need fields of their own, since `when` compares two fields.
 
 ## Measured
 

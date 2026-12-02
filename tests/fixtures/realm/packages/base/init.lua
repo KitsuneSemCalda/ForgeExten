@@ -24,8 +24,8 @@ local villages = {
     { name = "blue", title = "Vila Azul", farm = 0.23, eat = 0.25, x = 0, z = -7 },
 }
 
-register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2, at_once = 1000000 })
-register.component("base:clock", { now = 0, zero = 0, full = 1, rate = 1, at_once = 1000000 })
+register.component("base:store", { food = 0, empty = 0, full = 1, farm = 0.2, eat = 0.2, spoil = 2 })
+register.component("base:clock", { now = 0, zero = 0, full = 1, rate = 1 })
 register.component("base:road", { done = 0, there = 1, back = 0, pace = 0.3 })
 
 -- the attack of the army on the road
@@ -51,10 +51,10 @@ local function at(x, z)
     return { x = x, z = z }
 end
 
-local rewind = behavior.move { value = "clock.now", to = "clock.zero", speed = "clock.at_once" }
+local rewind = behavior.set { value = "clock.now", to = "clock.zero" }
 local wait = behavior.move { value = "clock.now", to = "clock.full", speed = "clock.rate" }
 -- already there, so the state is left on the next tick
-local pass = behavior.move { value = "clock.now", to = "clock.now", speed = "clock.rate" }
+local pass = behavior.set { value = "clock.now", to = "clock.now" }
 
 -- Adds to `states` a state that lasts one clock and then goes to `after`. It
 -- is entered through `name`, which winds the clock back.
@@ -102,7 +102,7 @@ for _, village in ipairs(villages) do
     local eat = behavior.move { value = "store.food", to = "store.empty", speed = "store.eat" }
     local burn = behavior.move { value = "store.food", to = "store.empty", speed = "store.spoil" }
     -- what a caravan or a sacking brings fills the store before it is told
-    local fill = behavior.move { value = "store.food", to = "store.full", speed = "store.at_once" }
+    local fill = behavior.set { value = "store.food", to = "store.full" }
     local lean = { [loot] = "filling", [idle] = "stalled" }
     local full = { [looted] = "burning", [idle] = "rich_untended" }
     local bare = { [loot] = "filling_untended", [tended] = "farming" }
@@ -351,14 +351,14 @@ register.machine("base:years", {
 -- what is left until the next one is waited with the rate for that many hours,
 -- a little fast so that rounding never adds an hour.
 register.component("base:day", {
-    now = 0, zero = 0, full = 1, at_once = 1000000,
+    now = 0, zero = 0, full = 1,
     one = 120, four = 17.1, five = 13.3, six = 10.9,
 })
-local rewind_day = behavior.move { value = "day.now", to = "day.zero", speed = "day.at_once" }
+local rewind_day = behavior.set { value = "day.now", to = "day.zero" }
 local function waiting(rate)
     return behavior.move { value = "day.now", to = "day.full", speed = "day." .. rate }
 end
-local next_tick = behavior.move { value = "day.now", to = "day.now", speed = "day.one" }
+local next_tick = behavior.set { value = "day.now", to = "day.now" }
 local waits = { [1] = "one", [4] = "four", [5] = "five", [6] = "six" }
 local hours = {
     { 4, "first_light" }, { 6, "dawn" }, { 7, "work_time" }, { 12, "noon" },

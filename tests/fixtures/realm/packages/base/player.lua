@@ -6,10 +6,10 @@ local villages, event = realm.villages, realm.event
 
 -- the council sits four times a year, and once a year on the family
 register.component("base:council", {
-    now = 0.99, zero = 0, full = 1, rate = 0.0277778, at_once = 1000000,
+    now = 0.99, zero = 0, full = 1, rate = 0.0277778,
 })
-local rewind = behavior.move { value = "council.now", to = "council.zero", speed = "council.at_once" }
-local pass = behavior.move { value = "council.now", to = "council.now", speed = "council.rate" }
+local rewind = behavior.set { value = "council.now", to = "council.zero" }
+local pass = behavior.set { value = "council.now", to = "council.now" }
 local waiting = behavior.move { value = "council.now", to = "council.full", speed = "council.rate" }
 local ruled = { { value = "seat.ruled", at_least = "seat.one", to = "wait" } }
 
@@ -211,11 +211,11 @@ end
 function realm.guard(v, states, duties)
     local function arm(name, attack, guard)
         states[name] = {
-            run = behavior.move { value = "power.attack", to = attack, speed = "craft.instant" },
+            run = behavior.set { value = "power.attack", to = attack },
             done = name .. "_too",
         }
         states[name .. "_too"] = {
-            run = behavior.move { value = "power.guard", to = guard, speed = "craft.instant" },
+            run = behavior.set { value = "power.guard", to = guard },
             done = "idle",
         }
     end
@@ -280,7 +280,7 @@ function realm.pupil(v, id, states, says, free, offices_left, memory)
         says[free .. "_" .. name] = "ouve o que se decide"
     end
     local function set(value, to)
-        return behavior.move { value = value, to = to, speed = "craft.instant" }
+        return behavior.set { value = value, to = to }
     end
     order("hard", set("craft.pace", "craft.quick"))
     order("arms", set("power.attack", "craft.strong_attack"), free .. "_armed")

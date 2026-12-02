@@ -51,12 +51,17 @@ register.component("base:craft", {
     -- the paces a ruler may order, and the arms a soldier may be given
     quick = 0.0096, plain = 0.0048, slow = 0.0024,
     strong_attack = 12, strong_guard = 12,
-    proof = 2, never = 2, instant = 1000000,
+    proof = 2, never = 2,
     full_attack = 10, full_guard = 10, green_attack = 7, green_guard = 7,
 })
 local learn = behavior.move { value = "craft.level", to = "craft.full", speed = "craft.pace" }
-local function set(value, to, speed)
+-- takes `value` toward `to` over time, at the speed in the field `speed`
+local function move_to(value, to, speed)
     return behavior.move { value = value, to = to, speed = speed }
+end
+-- puts `to` in `value` at once
+local function assign(value, to)
+    return behavior.set { value = value, to = to }
 end
 
 register.component("base:body", {
@@ -90,7 +95,7 @@ local terms = { "wage", "upkeep", "enough", "rank" }
 -- what each trade pays, for whoever takes it up during the game; a novice at it
 -- gets half
 for _, office in ipairs(order) do
-    local pay = { instant = 1000000, novice = trades[office].wage // 2 }
+    local pay = { novice = trades[office].wage // 2 }
     for _, term in ipairs(terms) do
         pay[term] = trades[office][term]
     end
@@ -99,7 +104,7 @@ end
 
 -- how long ago the child's village was sacked, from 0 to forgotten
 register.component("base:memory", {
-    since = 0, zero = 0, forgotten = 1, fading = 0.0333333, instant = 1000000,
+    since = 0, zero = 0, forgotten = 1, fading = 0.0333333,
 })
 register.system("base:forget", {
     with = { memory = "base:memory" },
@@ -116,7 +121,7 @@ register.component("base:foe", { blow = 0 })
 
 -- where each person goes, as places along their own street; only z differs
 register.component("base:spots", {
-    home = 0, wall = 0, market = 0, tavern = 0, field = 0, instant = 1000000,
+    home = 0, wall = 0, market = 0, tavern = 0, field = 0,
 })
 local places = { home = 0, wall = -1.5, market = -0.8, tavern = 0.8, field = 1.8 }
 -- meters a second: 4 a tick, so any place is reached within an hour
@@ -406,7 +411,7 @@ local function life(v, office, id, habit)
     local function walk(name, place, text)
         local to = "to_" .. name
         states[to] = {
-            run = behavior.move { value = "goal.z", to = "spots." .. place, speed = "spots.instant" },
+            run = behavior.set { value = "goal.z", to = "spots." .. place },
             done = name,
             on = hearing(to, day),
         }
@@ -425,16 +430,16 @@ local function life(v, office, id, habit)
     -- the novice has learnt it all: full pay and arms, told once
     states.proving = {
         emit = event(id .. "_masters"),
-        run = set("purse.wage", office .. ".wage", office .. ".instant"),
+        run = assign("purse.wage", office .. ".wage"),
         done = "proving_attack",
     }
     states.proving_attack = {
-        run = set("power.attack", "craft.full_attack", "craft.instant"), done = "proving_guard",
+        run = assign("power.attack", "craft.full_attack"), done = "proving_guard",
     }
     states.proving_guard = {
-        run = set("power.guard", "craft.full_guard", "craft.instant"), done = "proved",
+        run = assign("power.guard", "craft.full_guard"), done = "proved",
     }
-    states.proved = { run = set("craft.proof", "craft.never", "craft.instant"), done = "idle" }
+    states.proved = { run = assign("craft.proof", "craft.never"), done = "idle" }
     for _, name in ipairs({ "proving", "proving_attack", "proving_guard", "proved" }) do
         says[name] = "mostra que domina o ofício"
     end
@@ -613,7 +618,7 @@ local function childhood(states, v, id, family, offices_left, says)
         end
         local function walk(name, place, text)
             part("to_" .. name,
-                { run = set("goal.z", "spots." .. place, "spots.instant"), done = named(name) },
+                { run = assign("goal.z", "spots." .. place), done = named(name) },
                 text)
         end
 
@@ -645,14 +650,14 @@ local function childhood(states, v, id, family, offices_left, says)
             "domina o ofício da família")
         part("lesson_master", {}, "domina o ofício da família")
 
-        part("breakfast", { run = set("needs.hunger", "needs.zero", "needs.eating") },
+        part("breakfast", { run = move_to("needs.hunger", "needs.zero", "needs.eating") },
             "toma o café")
-        part("lunch", { run = set("needs.hunger", "needs.zero", "needs.eating") }, "almoça")
+        part("lunch", { run = move_to("needs.hunger", "needs.zero", "needs.eating") }, "almoça")
         part("play", { when = { { value = "person.age", at_least = "craft.start",
             to = named("chores") } } }, "brinca na rua")
         part("chores", {}, "ajuda nas tarefas de casa")
         walk("supper", "home", "volta para casa")
-        part("supper", { run = set("needs.hunger", "needs.zero", "needs.eating") }, "janta")
+        part("supper", { run = move_to("needs.hunger", "needs.zero", "needs.eating") }, "janta")
         part("hearth", {}, "escuta histórias junto ao fogo")
         walk("bed", "home", "se recolhe")
         states[named("to_bed")].done = named("sleeping")
@@ -663,7 +668,7 @@ local function childhood(states, v, id, family, offices_left, says)
 
     -- a sacking starts the memory over, whatever it interrupts
     states.heir_war = {
-        run = set("memory.since", "memory.zero", "memory.instant"),
+        run = assign("memory.since", "memory.zero"),
         done = "heir_war_fading",
         on = {},
     }
@@ -700,10 +705,7 @@ local function inheritance(states, v, id, family, offices_left, possible, starts
             local holder = term == "rank" and "social" or "purse"
             states[name] = {
                 emit = i == 1 and event(id .. "_becomes_" .. office) or nil,
-                run = behavior.move {
-                    value = holder .. "." .. term, to = office .. "." .. term,
-                    speed = office .. ".instant",
-                },
+                run = behavior.set { value = holder .. "." .. term, to = office .. "." .. term },
                 done = i < #terms and "take_" .. office .. "_" .. (i + 1)
                     or "take_" .. office .. "_check",
             }
@@ -719,16 +721,16 @@ local function inheritance(states, v, id, family, offices_left, possible, starts
             done = green(1),
         }
         states[green(1)] = {
-            run = set("purse.wage", office .. ".novice", office .. ".instant"), done = green(2),
+            run = assign("purse.wage", office .. ".novice"), done = green(2),
         }
         states[green(2)] = {
-            run = set("power.attack", "craft.green_attack", "craft.instant"), done = green(3),
+            run = assign("power.attack", "craft.green_attack"), done = green(3),
         }
         states[green(3)] = {
-            run = set("power.guard", "craft.green_guard", "craft.instant"), done = green(4),
+            run = assign("power.guard", "craft.green_guard"), done = green(4),
         }
         states[green(4)] = {
-            run = set("craft.proof", "craft.full", "craft.instant"), done = starts[office],
+            run = assign("craft.proof", "craft.full"), done = starts[office],
         }
     end
 end
