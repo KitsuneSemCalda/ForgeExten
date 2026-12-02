@@ -306,6 +306,74 @@ void Loader::machine(const sol::object &name_value,
     append(machines_, content.machines, std::move(result));
 }
 
+void Loader::contact(const sol::object &name_value,
+                     const sol::object &definition) {
+    content::Contact result;
+    result.name = new_name(contacts_, name_value, "contact name");
+    const std::string &name = result.name;
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"a", "b", "event"});
+    const auto type = [&](const char *key) {
+        const std::string text =
+            read_string(take(table, key), name + "." + key);
+        const auto index = position_of(entities_, text);
+        if (!index) {
+            fail(name + "." + key + ": unknown entity '" + text + "'");
+        }
+        return std::size_t{*index};
+    };
+    result.a = type("a");
+    result.b = type("b");
+    result.event = event_id(read_name(take(table, "event"), name + ".event"));
+    append(contacts_, content.contacts, std::move(result));
+}
+
+void Loader::check_bodies() {
+    const auto body = position_of(components_, content::body_component);
+    const auto position = position_of(components_, content::position_component);
+    const auto has = [&](const content::EntityType &type,
+                         std::optional<std::uint32_t> component) {
+        return component &&
+               std::ranges::find(type.components, *component,
+                                 &content::ComponentValues::component) !=
+                   type.components.end();
+    };
+    for (const content::EntityType &type : content.entities) {
+        if (has(type, body) && !has(type, position)) {
+            fail(type.name + " has " + std::string(content::body_component) +
+                 " and needs " + std::string(content::position_component));
+        }
+    }
+    const auto hears = [&](const content::EntityType &type,
+                           content::EventId event) {
+        return type.machine &&
+               std::ranges::any_of(
+                   content.machines[*type.machine].states,
+                   [&](const content::State &state) {
+                       return std::ranges::any_of(
+                           state.transitions,
+                           [&](const content::Transition &transition) {
+                               return transition.on == event;
+                           });
+                   });
+    };
+    for (const content::Contact &contact : content.contacts) {
+        for (const std::size_t index : {contact.a, contact.b}) {
+            if (!has(content.entities[index], body)) {
+                fail(contact.name + ": " + content.entities[index].name +
+                     " has no " + std::string(content::body_component));
+            }
+        }
+        if (!hears(content.entities[contact.a], contact.event) &&
+            !hears(content.entities[contact.b], contact.event)) {
+            fail(contact.name + ": neither " +
+                 content.entities[contact.a].name + " nor " +
+                 content.entities[contact.b].name + " hears '" +
+                 content.events[contact.event] + "'");
+        }
+    }
+}
+
 void Loader::controls(const sol::object &name_value,
                       const sol::object &definition) {
     const std::string name = read_name(name_value, "controls name");
@@ -950,6 +1018,7 @@ void Loader::check_reach() {
 }
 
 void Loader::finish() {
+    check_bodies();
     check_reach();
     check_controls();
     for (content::Role &role : content.roles) {
@@ -1073,7 +1142,7 @@ ecs::ComponentId Loader::component_id(const std::string &name,
         return *id;
     }
     if (name != content::position_component &&
-        name != content::self_component) {
+        name != content::self_component && name != content::body_component) {
         fail(what + ": unknown component '" + name + "'");
     }
     content::ComponentType engine{name, {}};
@@ -1081,6 +1150,10 @@ ecs::ComponentId Loader::component_id(const std::string &name,
         for (const char *axis : {"x", "y", "z"}) {
             engine.fields.push_back({axis, content::FieldType::number, 0.0f});
         }
+    } else if (name == content::body_component) {
+        engine.fields.push_back({"radius", content::FieldType::number, 0.5f});
+        engine.fields.push_back({"solid", content::FieldType::number, 0.0f});
+        engine.fields.push_back({"fixed", content::FieldType::number, 0.0f});
     } else {
         engine.fields.push_back({"id", content::FieldType::number, 0.0f});
         engine.fields.push_back({"gen", content::FieldType::number, 0.0f});

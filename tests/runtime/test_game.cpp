@@ -946,3 +946,33 @@ TEST_CASE("a system can step") {
     CHECK(game.world().value(entity, 0, coins_field) ==
           doctest::Approx(30.0f)); // 60 a second, 1 per tick
 }
+
+TEST_CASE("bodies, contacts and pushing do not allocate in the loop") {
+    const std::string script = R"(
+register.machine("t:m", { initial = "a", states = {
+    a = { on = { ["t:touched"] = "b" } }, b = { on = { ["t:touched"] = "a" } } } })
+register.entity("t:wolf", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 1 } },
+    machine = "t:m",
+})
+register.entity("t:crate", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 1, solid = 1 } },
+})
+register.contact("t:bump", { a = "t:wolf", b = "t:wolf", event = "t:touched" })
+register.scene("t:s", { entities = {
+    { name = "a", type = "t:wolf" },
+    { name = "b", type = "t:wolf", values = { ["engine:position"] = { x = 0.5 } } },
+    { name = "c", type = "t:crate", values = { ["engine:position"] = { x = 9 } } },
+    { name = "d", type = "t:crate", values = { ["engine:position"] = { x = 9.5 } } },
+} })
+)";
+    runtime::Game game(script::load_script(script), 8);
+    game.load(0);
+    game.tick();
+    const long before = allocations;
+    for (int i = 0; i < 200; ++i) {
+        game.tick();
+        CHECK(game.touches().size() == 1);
+    }
+    CHECK(allocations == before);
+}

@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, round bodies that touch and push, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -225,6 +225,39 @@ register.controls("demo:keys", {
 - Events reach the entity at the tick after the key, as from outside: rules do not answer them through `emitter` or `carried`, since nobody emitted them.
 - An entity has one machine, so two keys held together need states for the pair (`forward_left`) or a second entity. This is the cost of keys as events.
 - `play` and `run` without a window have no keys.
+
+## Bodies and contacts
+
+`engine:body` gives an entity a round body on the ground, in the x and z of `engine:position` (y is ignored). Use it without registering it, like the position, and the entity must have `engine:position`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `radius` | 0.5 | meters; a body with no positive radius, or with a position that is not a finite number, is left out |
+| `solid` | 0 | 1: pushes other solid bodies apart and is pushed |
+| `fixed` | 0 | 1 with `solid`: nothing pushes it, a wall |
+
+`register.contact(name, { a, b, event })` tells the content when a body of type `a` and one of type `b` overlap (touching exactly is not overlapping). Each gets `event`, which carries the other's id and generation, so `on = { event = { to = state, store = "alias.field", store2 = "alias.field" } }` keeps them and a rule `to = "carried"` can then reach it. `a` and `b` can be the same type.
+
+```lua
+register.machine("demo:fighter_logic", {
+    initial = "calm",
+    states = {
+        calm = { on = { ["demo:touched"] = "met" } },
+        met = {},
+    },
+})
+register.entity("demo:fighter", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.6, solid = 1 } },
+    machine = "demo:fighter_logic",
+})
+register.contact("demo:bump", { a = "demo:fighter", b = "demo:fighter", event = "demo:touched" })
+```
+
+- A contact is told on every tick that the bodies overlap, not once. A state that must react once leaves the state that hears it.
+- Contacts are found after systems have moved the bodies, and rules answer them in the same tick.
+- One push for each overlapping pair, so a pile of solid bodies may need a few ticks to open up.
+- Limits for each tick: 8 touches and 64 pair checks for each entity of the world's capacity. A crowd past them loses the last touches and the log says "too many bodies close together".
+- Bodies in a contact must have a body, and one of the two types must have a machine that hears the event, or the boot fails.
 
 ## Messages
 

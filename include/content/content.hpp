@@ -24,6 +24,11 @@ constexpr std::string_view position_component = "engine:position";
 // entity and no other.
 constexpr std::string_view self_component = "engine:self";
 
+// A round body on the ground, in the x and z of engine:position: its radius, 1
+// in `solid` if it pushes others apart and 1 in `fixed` if nothing pushes it.
+// An entity with a body needs engine:position.
+constexpr std::string_view body_component = "engine:body";
+
 using EventId = std::uint32_t;
 
 // A text field holds an index into Content::texts: it is there to be shown, and
@@ -251,6 +256,14 @@ struct Controls {
     std::vector<std::pair<Key, KeyEvents>> keys;
 };
 
+// When a body of type `a` touches a body of type `b`, each gets `event`, which
+// carries the id of the other and its generation.
+struct Contact {
+    std::string name;
+    std::size_t a, b; // index into Content::entities
+    EventId event;
+};
+
 constexpr std::size_t max_choice_options = 9;
 
 // What a player can answer: `send` goes to every entity, as from outside.
@@ -297,6 +310,7 @@ struct Content {
     std::vector<Activity> activities;
     std::optional<Calendar> calendar;
     std::optional<Controls> controls;
+    std::vector<Contact> contacts;
     std::vector<Role> roles;
 };
 

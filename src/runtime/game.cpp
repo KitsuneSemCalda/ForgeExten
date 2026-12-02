@@ -18,6 +18,10 @@ constexpr std::uint8_t is_deferred = 4; // in deferred_
 // A generation as engine:self holds it: exact in a float.
 constexpr std::uint32_t generation_mask = 0xffffff;
 
+// What the loops over bodies may do in one tick, for each body that exists.
+constexpr std::size_t max_touches_per_body = 8;
+constexpr std::uint64_t max_checks_per_body = 64;
+
 // where an entity's emission of an event is, in reached_
 constexpr char reached_now = 1;  // in instanced_
 constexpr char reached_next = 2; // in instanced_next_
@@ -152,6 +156,7 @@ Game::Game(content::Content content, std::uint32_t capacity)
     position_ =
         content::find_named(content_.components, content::position_component);
     self_ = content::find_named(content_.components, content::self_component);
+    body_ = content::find_named(content_.components, content::body_component);
     instanced_rule_.assign(content_.events.size(), 0);
     for (const content::Rule &rule : content_.rules) {
         const auto *send = std::get_if<content::SendAction>(&rule.action);
@@ -186,6 +191,18 @@ void Game::reserve_buffers() {
     instanced_next_.reserve(instanced_kinds_ * world_.capacity());
     spawns_.reserve(content_.rules.size() +
                     instanced_kinds_ * world_.capacity());
+    if (body_) {
+        const std::uint32_t capacity = world_.capacity();
+        bodies_.reserve(capacity);
+        cell_items_.resize(capacity);
+        std::uint32_t table = 1;
+        while (table < 2 * capacity) {
+            table *= 2;
+        }
+        cell_start_.resize(std::size_t{table} + 1);
+        cell_mask_ = table - 1;
+        touches_.reserve(std::size_t{max_touches_per_body} * capacity);
+    }
     names_.resize(world_.capacity());
     told_.resize(world_.capacity());
     doomed_.reserve(world_.capacity());
@@ -587,6 +604,151 @@ void Game::apply_rules(content::EventId event) {
     }
 }
 
+void Game::resolve_bodies() {
+    touches_.clear();
+    if (!body_ || !position_) {
+        return;
+    }
+    bodies_.clear();
+    float widest = 0.0f;
+    const ecs::ComponentId required[] = {*body_, *position_};
+    world_.each(required, {}, [&](ecs::Entity entity) {
+        // fields of engine:body are radius, solid, fixed; of position x, y, z
+        const float radius = world_.value(entity, *body_, 0);
+        const float x = world_.value(entity, *position_, 0);
+        const float z = world_.value(entity, *position_, 2);
+        if (std::isfinite(radius) && std::isfinite(x) && std::isfinite(z) &&
+            radius > 0.0f && std::abs(x) < 1.0e6f && std::abs(z) < 1.0e6f) {
+            bodies_.push_back({entity, x, z, radius,
+                               world_.value(entity, *body_, 1) != 0.0f,
+                               world_.value(entity, *body_, 2) != 0.0f,
+                               names_[entity.index].type});
+            widest = std::max(widest, radius);
+        }
+    });
+    if (bodies_.size() < 2) {
+        return;
+    }
+    // bodies that touch are in neighboring cells of this size
+    const float cell = 2.0f * widest;
+    const auto bucket = [&](float x, float z, int dx, int dz) {
+        // a tiny cell must not overflow the cast
+        const auto cx = static_cast<std::int32_t>(
+                            std::clamp(std::floor(x / cell), -1.0e9f, 1.0e9f)) +
+                        dx;
+        const auto cz = static_cast<std::int32_t>(
+                            std::clamp(std::floor(z / cell), -1.0e9f, 1.0e9f)) +
+                        dz;
+        return (static_cast<std::uint32_t>(cx) * 73856093u ^
+                static_cast<std::uint32_t>(cz) * 19349663u) &
+               cell_mask_;
+    };
+    std::ranges::fill(cell_start_, 0);
+    for (const Body &body : bodies_) {
+        ++cell_start_[bucket(body.x, body.z, 0, 0) + 1];
+    }
+    for (std::size_t i = 0; i <= cell_mask_; ++i) {
+        cell_start_[i + 1] += cell_start_[i];
+    }
+    // fills the cells, moving each start to the end of its cell for a while
+    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
+        cell_items_[cell_start_[bucket(bodies_[i].x, bodies_[i].z, 0, 0)]++] =
+            i;
+    }
+    for (std::size_t i = cell_mask_ + 1; i > 0; --i) {
+        cell_start_[i] = cell_start_[i - 1];
+    }
+    cell_start_[0] = 0;
+
+    const std::uint64_t max_checks = max_checks_per_body * world_.capacity();
+    std::uint64_t checks = 0;
+    bool full = false;
+    for (std::uint32_t i = 0; i < bodies_.size() && !full; ++i) {
+        std::array<std::uint32_t, 9> cells;
+        std::size_t count = 0;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const std::uint32_t found =
+                    bucket(bodies_[i].x, bodies_[i].z, dx, dz);
+                // different cells can share a bucket, which is read once
+                if (std::find(cells.begin(), cells.begin() + count, found) ==
+                    cells.begin() + count) {
+                    cells[count++] = found;
+                }
+            }
+        }
+        for (std::size_t c = 0; c < count && !full; ++c) {
+            // cell_start_[cell] is where it starts, and [cell + 1] where the
+            // next one does
+            for (std::uint32_t k = cell_start_[cells[c]];
+                 k < cell_start_[cells[c] + 1]; ++k) {
+                const std::uint32_t j = cell_items_[k];
+                if (j <= i) {
+                    continue;
+                }
+                if (++checks > max_checks) {
+                    full = true;
+                    break;
+                }
+                Body &one = bodies_[i];
+                Body &other = bodies_[j];
+                const float dx = one.x - other.x;
+                const float dz = one.z - other.z;
+                const float reach_sum = one.radius + other.radius;
+                const float squared = dx * dx + dz * dz;
+                if (!(squared < reach_sum * reach_sum)) {
+                    continue;
+                }
+                for (const content::Contact &contact : content_.contacts) {
+                    if (touches_.size() == touches_.capacity()) {
+                        break; // a crowd past the limit loses its last touches
+                    }
+                    if (one.type == contact.a && other.type == contact.b) {
+                        touches_.push_back(
+                            {contact.event, one.entity, other.entity});
+                    } else if (one.type == contact.b &&
+                               other.type == contact.a) {
+                        touches_.push_back(
+                            {contact.event, other.entity, one.entity});
+                    }
+                }
+                if (one.solid && other.solid && !(one.fixed && other.fixed)) {
+                    const float distance = std::sqrt(squared);
+                    const float overlap = reach_sum - distance;
+                    // from the other to this one; any way if they coincide
+                    const float nx = distance > 1.0e-6f ? dx / distance : 1.0f;
+                    const float nz = distance > 1.0e-6f ? dz / distance : 0.0f;
+                    const float mine = one.fixed     ? 0.0f
+                                       : other.fixed ? 1.0f
+                                                     : 0.5f;
+                    one.x += nx * overlap * mine;
+                    one.z += nz * overlap * mine;
+                    other.x -= nx * overlap * (1.0f - mine);
+                    other.z -= nz * overlap * (1.0f - mine);
+                    for (const Body *body : {&one, &other}) {
+                        world_.value(body->entity, *position_, 0) = body->x;
+                        world_.value(body->entity, *position_, 2) = body->z;
+                    }
+                }
+            }
+        }
+    }
+    if (full) {
+        spdlog::warn("too many bodies close together");
+    }
+    // the bodies are told once they have all been moved
+    const auto id = [](ecs::Entity entity) {
+        return static_cast<float>(entity.index);
+    };
+    const auto generation = [](ecs::Entity entity) {
+        return static_cast<float>(entity.generation & generation_mask);
+    };
+    for (const Touch &touch : touches_) {
+        reach(touch.a, touch.event, id(touch.b), generation(touch.b));
+        reach(touch.b, touch.event, id(touch.a), generation(touch.a));
+    }
+}
+
 void Game::reach(ecs::Entity entity, content::EventId event,
                  std::optional<float> value, std::optional<float> value2) {
     for (std::size_t m = 0; m < content_.machines.size(); ++m) {
@@ -688,6 +850,9 @@ void Game::tick() {
         world_.each(system.with, system.without,
                     [&](ecs::Entity entity) { run(system.behavior, entity); });
     }
+
+    resolve_bodies();
+    answer_events();
 
     // what was emitted becomes visible; what repeated waits for the next tick
     pending_.swap(deferred_);

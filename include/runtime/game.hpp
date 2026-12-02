@@ -147,6 +147,13 @@ class Game {
     ecs::World &world() { return world_; }
     const content::Content &content() const { return content_; }
 
+    // Two bodies that touched in the last tick, for a contact of the content.
+    struct Touch {
+        content::EventId event;
+        ecs::Entity a, b; // a has the type that the contact names first
+    };
+    const std::vector<Touch> &touches() const { return touches_; }
+
     // What entities emitted during the last tick, including in reaction to
     // events sent before it. Each entity lists an event once.
     const std::vector<EmittedEvent> &emitted() const { return emitted_; }
@@ -202,6 +209,8 @@ class Game {
                std::optional<float> value2 = std::nullopt);
     // Applies the rules that act once for each entity that emits the event.
     void apply_instanced(Emission emission);
+    // Pushes solid bodies apart and tells the content which bodies touch.
+    void resolve_bodies();
 
     content::Content content_;
     ecs::World world_;
@@ -246,6 +255,19 @@ class Game {
     };
 
     std::optional<ecs::ComponentId> position_; // engine:position, if used
+    std::optional<ecs::ComponentId> body_;     // engine:body, if used
+    struct Body {
+        ecs::Entity entity;
+        float x, z, radius;
+        bool solid, fixed;
+        std::uint32_t type;
+    };
+    std::vector<Body> bodies_;
+    // a hash of the cell of each body, sorted: where each cell starts in
+    // cell_items_, which holds positions in bodies_
+    std::vector<std::uint32_t> cell_start_, cell_items_;
+    std::uint32_t cell_mask_ = 0;
+    std::vector<Touch> touches_;
     std::uint64_t now_ = 0;
     std::vector<Name> names_;  // per entity index
     std::vector<char> loaded_; // per scene: has entered the world before

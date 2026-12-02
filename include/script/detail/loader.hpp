@@ -54,6 +54,9 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    // What happens when bodies of two types touch.
+    void contact(const sol::object &name_value, const sol::object &definition);
+
     // Which entity the keys of a player reach, and with what events.
     void controls(const sol::object &name_value, const sol::object &definition);
 
@@ -64,7 +67,7 @@ class Loader {
 
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
-        events_, models_, texts_, messages_, activities_, roles_;
+        events_, models_, texts_, messages_, activities_, roles_, contacts_;
 
     template <class T>
     static void append(NameIndex &index, std::vector<T> &items, T item) {
@@ -106,6 +109,8 @@ class Loader {
                        About about) const;
     content::Choice read_choice(const sol::object &value,
                                 const std::string &what);
+    // Bodies need a position, and contacts need bodies that hear them.
+    void check_bodies();
     // The entity of the controls must hear the events of its keys.
     void check_controls();
     // The checks of rules that act once for each entity that emits an event.
