@@ -111,6 +111,9 @@ class Game {
     // A key went down or up: sends the event that the controls give it to the
     // controlled entity, as send() does. False when nothing was sent.
     bool press(content::Key key, bool down);
+    // The same for an entity that is not the first of its type, as a server has
+    // one for each player. The entity must be of the type of the controls.
+    bool press(content::Key key, bool down, ecs::Entity target);
 
     // Advances one fixed step: sends the scene events that are due, answers the
     // events that wait, runs the current states, answers what they emitted,

@@ -10,6 +10,17 @@ add_requires("libsdl3 3.4.20", {system = false})
 add_requires("vulkan-hpp v1.4.335", "vulkan-loader 1.4.335+0", {system = false})
 add_requires("cgltf v1.15", "stb 2026.03.18", {system = false})
 
+-- The network module (ADR 0033). `xmake f --net=n` builds without it, and
+-- without ENet.
+option("net")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build the server and client of the network module")
+option_end()
+if has_config("net") then
+    add_requires("enet 1.3.18", {system = false})
+end
+
 -- script errors are reported by the engine, not printed by sol2 as well
 add_defines("SOL_PRINT_ERRORS=0")
 
@@ -57,6 +68,12 @@ target("ForgeExten")
               {rules = "utils.bin2c", extensions = {".ttf", ".txt"}})
     add_includedirs("include")
     add_packages("lua", "sol2", "spdlog", "libsdl3", "vulkan-hpp", "vulkan-loader", "cgltf", "stb")
+    if has_config("net") then
+        add_packages("enet")
+        add_defines("FORGEEXTEN_NET")
+    else
+        remove_files("src/net/*.cpp")
+    end
     add_rules("utils.glsl2spv", {bin2c = true, targetenv = "vulkan1.3"})
     add_files("src/render/shaders/*.vert", "src/render/shaders/*.frag")
     -- paths given to `xmake run ForgeExten` are relative to the repository root
@@ -72,6 +89,12 @@ target("tests")
               {rules = "utils.bin2c", extensions = {".ttf", ".txt"}})
     add_includedirs("include")
     add_packages("lua", "sol2", "spdlog", "doctest", "libsdl3", "vulkan-hpp", "vulkan-loader", "cgltf", "stb")
+    if has_config("net") then
+        add_packages("enet")
+        add_defines("FORGEEXTEN_NET")
+    else
+        remove_files("src/net/*.cpp", "tests/net/*.cpp")
+    end
     add_rules("utils.glsl2spv", {bin2c = true, targetenv = "vulkan1.3"})
     add_files("src/render/shaders/*.vert", "src/render/shaders/*.frag")
     set_rundir("$(projectdir)")

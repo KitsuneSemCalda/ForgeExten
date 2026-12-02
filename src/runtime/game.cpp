@@ -569,7 +569,13 @@ std::optional<std::array<float, 3>> Game::camera_target() {
 }
 
 bool Game::press(content::Key key, bool down) {
-    if (!content_.controls) {
+    const std::optional<ecs::Entity> target = controlled();
+    return target && press(key, down, *target);
+}
+
+bool Game::press(content::Key key, bool down, ecs::Entity target) {
+    if (!content_.controls ||
+        !world_.has(target, type_component(content_.controls->entity))) {
         return false;
     }
     for (const auto &[bound, events] : content_.controls->keys) {
@@ -578,8 +584,7 @@ bool Game::press(content::Key key, bool down) {
         }
         const std::optional<content::EventId> event =
             down ? events.down : events.up;
-        const std::optional<ecs::Entity> target = controlled();
-        if (!event || !target) {
+        if (!event) {
             return false;
         }
         send(*event, target);

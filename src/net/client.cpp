@@ -1,0 +1,146 @@
+#include "net/client.hpp"
+
+#include <enet/enet.h>
+#include <spdlog/spdlog.h>
+
+#include <stdexcept>
+
+namespace forgeexten::net {
+
+namespace {
+
+constexpr enet_uint8 reliable_channel = 0;
+constexpr int max_events_per_poll = 1024;
+
+} // namespace
+
+struct Client::Impl {
+    ENetHost *host = nullptr;
+    ENetPeer *peer = nullptr;
+    State state = State::connecting;
+    std::optional<Refusal> refusal;
+    std::uint32_t self = 0;
+    std::uint32_t fingerprint_ = 0;
+    Snapshot snapshot;
+    std::vector<std::uint8_t> bytes;
+
+    ~Impl() {
+        if (peer != nullptr && peer->state != ENET_PEER_STATE_DISCONNECTED) {
+            enet_peer_disconnect_now(peer, 0);
+        }
+        if (host != nullptr) {
+            enet_host_destroy(host);
+        }
+        enet_deinitialize();
+    }
+
+    void send(enet_uint32 flags) {
+        ENetPacket *packet =
+            enet_packet_create(bytes.data(), bytes.size(), flags);
+        if (packet != nullptr &&
+            enet_peer_send(peer, reliable_channel, packet) < 0) {
+            enet_packet_destroy(packet);
+        }
+    }
+
+    void on_receive(std::span<const std::uint8_t> message) {
+        Welcome welcome;
+        Refusal reason;
+        Snapshot received;
+        switch (kind_of(message).value_or(Kind::hello)) {
+        case Kind::welcome:
+            if (state == State::connecting && decode(message, welcome)) {
+                self = welcome.id;
+                state = State::joined;
+            }
+            break;
+        case Kind::refuse:
+            if (state == State::connecting && decode(message, reason)) {
+                refusal = reason;
+                state = State::refused;
+            }
+            break;
+        case Kind::snapshot:
+            if (state == State::joined) {
+                received.pieces.reserve(max_pieces);
+                // an older snapshot that arrives late is not newer news
+                if (decode(message, received) &&
+                    received.tick >= snapshot.tick) {
+                    snapshot = std::move(received);
+                }
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void poll() {
+        ENetEvent event;
+        for (int i = 0;
+             i < max_events_per_poll && enet_host_service(host, &event, 0) > 0;
+             ++i) {
+            switch (event.type) {
+            case ENET_EVENT_TYPE_CONNECT:
+                encode(Hello{protocol_version, fingerprint_}, bytes);
+                send(ENET_PACKET_FLAG_RELIABLE);
+                break;
+            case ENET_EVENT_TYPE_RECEIVE:
+                on_receive({event.packet->data, event.packet->dataLength});
+                enet_packet_destroy(event.packet);
+                break;
+            case ENET_EVENT_TYPE_DISCONNECT:
+                if (state != State::refused) {
+                    state = State::lost;
+                }
+                break;
+            case ENET_EVENT_TYPE_NONE:
+                break;
+            }
+        }
+    }
+};
+
+Client::Client(const content::Content &content, const std::string &host,
+               std::uint16_t port)
+    : impl_(std::make_unique<Impl>()) {
+    if (enet_initialize() != 0) {
+        throw std::runtime_error("ENet did not start");
+    }
+    Impl &impl = *impl_;
+    impl.fingerprint_ = fingerprint(content);
+    ENetAddress address;
+    if (enet_address_set_host(&address, host.c_str()) != 0) {
+        throw std::runtime_error("cannot find the host '" + host + "'");
+    }
+    address.port = port;
+    impl.host = enet_host_create(nullptr, 1, 2, 0, 0);
+    if (impl.host == nullptr) {
+        throw std::runtime_error("cannot make a client");
+    }
+    impl.peer = enet_host_connect(impl.host, &address, 2, 0);
+    if (impl.peer == nullptr) {
+        throw std::runtime_error("cannot connect");
+    }
+    impl.bytes.reserve(1 + 8 + 1 + max_pieces * 20);
+    impl.snapshot.pieces.reserve(max_pieces);
+}
+
+Client::~Client() = default;
+
+Client::State Client::state() const { return impl_->state; }
+std::optional<Refusal> Client::refusal() const { return impl_->refusal; }
+std::uint32_t Client::self() const { return impl_->self; }
+const Snapshot &Client::snapshot() const { return impl_->snapshot; }
+void Client::poll() { impl_->poll(); }
+
+bool Client::press(content::Key key, bool down) {
+    if (impl_->state != State::joined) {
+        return false;
+    }
+    encode(KeyEvent{key, down}, impl_->bytes);
+    impl_->send(ENET_PACKET_FLAG_RELIABLE);
+    return true;
+}
+
+} // namespace forgeexten::net

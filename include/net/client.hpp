@@ -1,0 +1,49 @@
+#pragma once
+
+#include "net/protocol.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace forgeexten::net {
+
+// A player's side: it joins a server, sends keys and keeps the last snapshot.
+class Client {
+  public:
+    enum class State {
+        connecting,
+        joined,
+        refused, // the server said no: refusal() says why
+        lost,    // the connection failed or ended
+    };
+
+    // Throws if the address cannot be read. The connection itself happens in
+    // poll(). `content` is the game the client loaded, to tell the server.
+    Client(const content::Content &content, const std::string &host,
+           std::uint16_t port);
+    ~Client();
+    Client(const Client &) = delete;
+    Client &operator=(const Client &) = delete;
+
+    State state() const;
+    std::optional<Refusal> refusal() const;
+
+    // The entity of this player, once joined.
+    std::uint32_t self() const;
+
+    // The newest snapshot that arrived: older ones are dropped.
+    const Snapshot &snapshot() const;
+
+    void poll();
+
+    // False unless joined.
+    bool press(content::Key key, bool down);
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace forgeexten::net

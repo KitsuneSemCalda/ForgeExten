@@ -1,0 +1,426 @@
+#include <doctest/doctest.h>
+
+#include "net/client.hpp"
+#include "net/protocol.hpp"
+#include "net/server.hpp"
+#include "runtime/game.hpp"
+#include "script/script.hpp"
+
+#include <enet/enet.h>
+
+#include <chrono>
+#include <functional>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace forgeexten;
+
+// A server and its players over the loopback, in one process (ADR 0033).
+
+namespace {
+
+const std::string world = R"(
+register.component("t:walk", { speed = 4, forward = 1 })
+register.machine("t:walker", {
+    with = { pos = "engine:position", walk = "t:walk" },
+    initial = "idle",
+    states = {
+        idle = { on = { ["t:w_down"] = "forward" } },
+        forward = {
+            run = behavior.step { value = "pos.z", by = "walk.forward", speed = "walk.speed" },
+            on = { ["t:w_up"] = "idle" },
+        },
+    },
+})
+register.entity("t:walker", {
+    components = { ["engine:position"] = {}, ["t:walk"] = {} },
+    machine = "t:walker",
+})
+register.machine("t:still", { initial = "a", states = { a = {} } })
+register.entity("t:rock", { components = { ["engine:position"] = {} }, machine = "t:still" })
+register.controls("t:keys", {
+    entity = "t:walker",
+    keys = { w = { down = "t:w_down", up = "t:w_up" } },
+})
+register.scene("t:s", { entities = { { name = "rock", type = "t:rock" } } })
+)";
+
+// another game: a client of this one must be refused
+const std::string other_world =
+    world + "register.entity('t:extra', { components = {} })";
+
+content::Content content_of(const std::string &source) {
+    return script::load_script(source);
+}
+
+struct Rig {
+    runtime::Game game;
+    net::Server server;
+
+    explicit Rig(net::ServerOptions options = {})
+        : game(content_of(world), 16), server(game, options) {
+        game.load(0);
+    }
+
+    // One round: what the players say, a tick, what the server says.
+    void step(std::vector<net::Client *> clients) {
+        for (net::Client *client : clients) {
+            client->poll();
+        }
+        server.poll();
+        game.tick();
+        server.after_tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    bool until(const std::vector<net::Client *> &clients,
+               const std::function<bool()> &done, int rounds = 1500) {
+        for (int i = 0; i < rounds; ++i) {
+            if (done()) {
+                return true;
+            }
+            step(clients);
+        }
+        return done();
+    }
+};
+
+} // namespace
+
+TEST_CASE("messages come back the way they went") {
+    std::vector<std::uint8_t> bytes;
+    net::Hello hello;
+    net::encode(net::Hello{1, 0xdeadbeef}, bytes);
+    CHECK(net::kind_of(bytes) == net::Kind::hello);
+    REQUIRE(net::decode(bytes, hello));
+    CHECK(hello.version == 1);
+    CHECK(hello.content == 0xdeadbeef);
+
+    net::Welcome welcome;
+    net::encode(net::Welcome{77, 123456789012ull}, bytes);
+    REQUIRE(net::decode(bytes, welcome));
+    CHECK(welcome.id == 77);
+    CHECK(welcome.tick == 123456789012ull);
+
+    net::Refusal refusal{};
+    net::encode(net::Refusal::wrong_content, bytes);
+    REQUIRE(net::decode(bytes, refusal));
+    CHECK(refusal == net::Refusal::wrong_content);
+
+    net::KeyEvent key{};
+    net::encode(net::KeyEvent{content::Key::w, true}, bytes);
+    REQUIRE(net::decode(bytes, key));
+    CHECK(key.key == content::Key::w);
+    CHECK(key.down);
+
+    net::Snapshot snapshot;
+    snapshot.pieces.reserve(net::max_pieces);
+    net::Snapshot sent;
+    sent.tick = 99;
+    sent.pieces = {{5, 2, 1, {1.5f, -2.0f, 3.25f}}, {6, 0, 0, {0, 0, 0}}};
+    net::encode(sent, bytes);
+    REQUIRE(net::decode(bytes, snapshot));
+    CHECK(snapshot.tick == 99);
+    REQUIRE(snapshot.pieces.size() == 2);
+    CHECK(snapshot.pieces[0].id == 5);
+    CHECK(snapshot.pieces[0].position[2] == 3.25f);
+    CHECK(snapshot.pieces[1].state == 0);
+}
+
+TEST_CASE("a message that is not one of ours is refused, whatever it holds") {
+    std::vector<std::uint8_t> bytes;
+    net::Hello hello;
+    net::KeyEvent key;
+    net::Snapshot snapshot;
+    net::Welcome welcome;
+    net::Refusal refusal;
+    CHECK(net::kind_of({}) == std::nullopt);
+
+    net::encode(net::KeyEvent{content::Key::a, true}, bytes);
+    bytes[1] = static_cast<std::uint8_t>(content::key_count); // no such key
+    CHECK_FALSE(net::decode(bytes, key));
+    net::encode(net::KeyEvent{content::Key::a, true}, bytes);
+    bytes[2] = 2; // a bool that is neither
+    CHECK_FALSE(net::decode(bytes, key));
+    net::encode(net::KeyEvent{content::Key::a, true}, bytes);
+    CHECK_FALSE(net::decode(bytes, hello)); // another kind
+    bytes.push_back(0);
+    CHECK_FALSE(net::decode(bytes, key)); // too long
+    bytes.resize(2);
+    CHECK_FALSE(net::decode(bytes, key)); // too short
+
+    net::encode(net::Refusal::full, bytes);
+    bytes[1] = 0;
+    CHECK_FALSE(net::decode(bytes, refusal));
+    bytes[1] = 9;
+    CHECK_FALSE(net::decode(bytes, refusal));
+
+    // a snapshot of one piece, with a position no camera can use
+    net::Snapshot one;
+    one.pieces = {{1, 0, 0, {1, 2, 3}}};
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(),
+                            std::numeric_limits<float>::infinity(), 1.0e9f}) {
+        one.pieces[0].position[1] = bad;
+        net::encode(one, bytes);
+        snapshot.pieces = {{9, 9, 9, {9, 9, 9}}};
+        CHECK_FALSE(net::decode(bytes, snapshot));
+        CHECK(snapshot.pieces[0].id == 9); // left as it was
+    }
+    // a count that does not fit the bytes, or the limit
+    one.pieces[0].position[1] = 2;
+    net::encode(one, bytes);
+    bytes[9] = 2;
+    CHECK_FALSE(net::decode(bytes, snapshot));
+    bytes[9] = static_cast<std::uint8_t>(net::max_pieces + 1);
+    CHECK_FALSE(net::decode(bytes, snapshot));
+    (void)welcome;
+}
+
+TEST_CASE("random bytes never break a decoder") {
+    std::mt19937 random(7);
+    std::vector<std::uint8_t> bytes;
+    net::Hello hello;
+    net::Welcome welcome;
+    net::Refusal refusal;
+    net::KeyEvent key;
+    net::Snapshot snapshot;
+    snapshot.pieces.reserve(net::max_pieces);
+    for (int i = 0; i < 20000; ++i) {
+        bytes.resize(random() % 1400);
+        for (auto &byte : bytes) {
+            byte = static_cast<std::uint8_t>(random());
+        }
+        // often with a good first byte, so that the rest is read
+        if (!bytes.empty() && i % 2 == 0) {
+            bytes[0] = static_cast<std::uint8_t>(1 + random() % 5);
+        }
+        (void)net::kind_of(bytes);
+        (void)net::decode(bytes, hello);
+        (void)net::decode(bytes, welcome);
+        (void)net::decode(bytes, refusal);
+        (void)net::decode(bytes, key);
+        (void)net::decode(bytes, snapshot);
+        CHECK(snapshot.pieces.size() <= net::max_pieces);
+    }
+}
+
+TEST_CASE("the fingerprint is the same for the same game and not for another") {
+    const content::Content a = content_of(world);
+    const content::Content b = content_of(world);
+    const content::Content c = content_of(other_world);
+    CHECK(net::fingerprint(a) == net::fingerprint(b));
+    CHECK(net::fingerprint(a) != net::fingerprint(c));
+}
+
+TEST_CASE("a server needs controls to have someone join as") {
+    runtime::Game game(content_of("register.component('t:c', {})"), 4);
+    CHECK_THROWS(net::Server(game, {}));
+    runtime::Game with(content_of(world), 4);
+    net::ServerOptions none;
+    none.max_players = 0;
+    CHECK_THROWS(net::Server(with, none));
+    none.max_players = 5000;
+    CHECK_THROWS(net::Server(with, none));
+}
+
+TEST_CASE("a player joins, walks, and is seen walking") {
+    Rig rig;
+    const content::Content content = content_of(world);
+    net::Client client(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&client}, [&] {
+        return client.state() == net::Client::State::joined;
+    }));
+    CHECK(rig.server.players() == 1);
+    // the entity of the player is of the type of the controls
+    const auto walker =
+        content::find_named(rig.game.content().entities, "t:walker").value();
+    REQUIRE(rig.until({&client},
+                      [&] { return !client.snapshot().pieces.empty(); }));
+    bool found = false;
+    for (const net::Piece &piece : client.snapshot().pieces) {
+        found = found || (piece.id == client.self() && piece.type == walker);
+    }
+    CHECK(found);
+
+    CHECK(client.press(content::Key::w, true));
+    const auto position =
+        content::find_named(rig.game.content().components, "engine:position")
+            .value();
+    const auto player = rig.game.world().find(client.self());
+    REQUIRE(player.has_value());
+    REQUIRE(rig.until({&client}, [&] {
+        return rig.game.world().value(*player, position, 2) > 0.5f;
+    }));
+    // what the client sees follows what the server has
+    REQUIRE(rig.until({&client}, [&] {
+        for (const net::Piece &piece : client.snapshot().pieces) {
+            if (piece.id == client.self()) {
+                return piece.position[2] > 0.5f;
+            }
+        }
+        return false;
+    }));
+    CHECK(client.press(content::Key::w, false));
+    REQUIRE(rig.until({&client},
+                      [&] { return rig.game.state(*player) == "idle"; }));
+}
+
+TEST_CASE("a client of another game is refused, and says why") {
+    Rig rig;
+    const content::Content other = content_of(other_world);
+    net::Client client(other, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&client}, [&] {
+        return client.state() != net::Client::State::connecting;
+    }));
+    CHECK(client.state() == net::Client::State::refused);
+    CHECK(client.refusal() == net::Refusal::wrong_content);
+    CHECK(rig.server.players() == 0);
+    CHECK_FALSE(client.press(content::Key::w, true));
+}
+
+TEST_CASE("a full server refuses the next player") {
+    net::ServerOptions options;
+    options.max_players = 1;
+    Rig rig(options);
+    const content::Content content = content_of(world);
+    net::Client first(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until(
+        {&first}, [&] { return first.state() == net::Client::State::joined; }));
+    net::Client second(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&first, &second}, [&] {
+        return second.state() != net::Client::State::connecting;
+    }));
+    CHECK(second.state() == net::Client::State::refused);
+    CHECK(second.refusal() == net::Refusal::full);
+    CHECK(rig.server.players() == 1);
+    // the one that is in goes on
+    CHECK(first.state() == net::Client::State::joined);
+}
+
+TEST_CASE("a player that leaves takes its entity with it") {
+    Rig rig;
+    const content::Content content = content_of(world);
+    std::optional<ecs::Entity> entity;
+    {
+        net::Client client(content, "127.0.0.1", rig.server.port());
+        REQUIRE(rig.until({&client}, [&] {
+            return client.state() == net::Client::State::joined;
+        }));
+        entity = rig.game.world().find(client.self());
+        REQUIRE(entity.has_value());
+        CHECK(rig.game.world().alive(*entity));
+    }
+    for (int i = 0; i < 200 && rig.server.players() > 0; ++i) {
+        rig.step({});
+    }
+    CHECK(rig.server.players() == 0);
+    CHECK_FALSE(rig.game.world().alive(*entity));
+}
+
+TEST_CASE("a player is told about what is near, not what is far") {
+    net::ServerOptions options;
+    options.interest_radius = 20.0f;
+    options.snapshot_every = 1;
+    Rig rig(options);
+    const content::Content content = content_of(world);
+    net::Client near_one(content, "127.0.0.1", rig.server.port());
+    net::Client far_one(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&near_one, &far_one}, [&] {
+        return near_one.state() == net::Client::State::joined &&
+               far_one.state() == net::Client::State::joined;
+    }));
+    const auto position =
+        content::find_named(rig.game.content().components, "engine:position")
+            .value();
+    const auto far_entity = rig.game.world().find(far_one.self()).value();
+    rig.game.world().value(far_entity, position, 0) = 500.0f;
+    const auto sees = [&](const net::Client &who, std::uint32_t id) {
+        for (const net::Piece &piece : who.snapshot().pieces) {
+            if (piece.id == id) {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(rig.until({&near_one, &far_one}, [&] {
+        return sees(far_one, far_one.self()) &&
+               sees(near_one, near_one.self()) &&
+               !sees(near_one, far_one.self());
+    }));
+    CHECK_FALSE(sees(far_one, near_one.self()));
+    CHECK(sees(near_one, near_one.self())); // always itself
+}
+
+TEST_CASE("a crowd is cut to what fits in a packet, the player kept") {
+    net::ServerOptions options;
+    options.snapshot_every = 1;
+    Rig rig(options);
+    const auto rock =
+        content::find_named(rig.game.content().entities, "t:rock").value();
+    for (int i = 0; i < 200; ++i) {
+        rig.game.spawn(rock);
+    }
+    const content::Content content = content_of(world);
+    net::Client client(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&client}, [&] {
+        return client.state() == net::Client::State::joined &&
+               client.snapshot().pieces.size() > 0;
+    }));
+    CHECK(client.snapshot().pieces.size() == net::max_pieces);
+    bool itself = false;
+    for (const net::Piece &piece : client.snapshot().pieces) {
+        itself = itself || piece.id == client.self();
+    }
+    CHECK(itself);
+}
+
+TEST_CASE("junk sent to the server is counted and does nothing else") {
+    Rig rig;
+    REQUIRE(enet_initialize() == 0);
+    ENetHost *host = enet_host_create(nullptr, 1, 2, 0, 0);
+    REQUIRE(host != nullptr);
+    ENetAddress address;
+    REQUIRE(enet_address_set_host_ip(&address, "127.0.0.1") == 0);
+    address.port = rig.server.port();
+    ENetPeer *peer = enet_host_connect(host, &address, 2, 0);
+    REQUIRE(peer != nullptr);
+    const auto send = [&](std::vector<std::uint8_t> bytes, enet_uint8 channel) {
+        ENetPacket *packet = enet_packet_create(bytes.data(), bytes.size(),
+                                                ENET_PACKET_FLAG_RELIABLE);
+        REQUIRE(enet_peer_send(peer, channel, packet) == 0);
+    };
+    bool connected = false;
+    for (int i = 0; i < 500 && !connected; ++i) {
+        ENetEvent event;
+        while (enet_host_service(host, &event, 0) > 0) {
+            connected = connected || event.type == ENET_EVENT_TYPE_CONNECT;
+            if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+                enet_packet_destroy(event.packet);
+            }
+        }
+        rig.step({});
+    }
+    REQUIRE(connected);
+    send({}, 0);                 // empty
+    send({0xff, 1, 2, 3}, 0);    // no such kind
+    send({4, 0, 1}, 0);          // a key before hello
+    send({1, 1, 0, 0, 0, 0}, 1); // a hello on the wrong channel
+    std::vector<std::uint8_t> big(1300, 5);
+    send(big, 0);
+    for (int i = 0; i < 100; ++i) {
+        ENetEvent event;
+        while (enet_host_service(host, &event, 0) > 0) {
+            if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+                enet_packet_destroy(event.packet);
+            }
+        }
+        rig.step({});
+    }
+    CHECK(rig.server.malformed() >= 5);
+    CHECK(rig.server.players() == 0);
+    enet_peer_disconnect_now(peer, 0);
+    enet_host_destroy(host);
+    enet_deinitialize();
+}
