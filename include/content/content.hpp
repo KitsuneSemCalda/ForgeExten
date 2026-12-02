@@ -1,11 +1,13 @@
 #pragma once
 
+#include "content/keys.hpp"
 #include "ecs/world.hpp"
 
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -65,7 +67,14 @@ struct AddBehavior {
     FieldRef value, by;
 };
 
-using Behavior = std::variant<MoveBehavior, SetBehavior, AddBehavior>;
+// Adds `by` times `speed` per second to `value`, for as long as the state or
+// system runs. Never done, so a key held down can keep an entity walking.
+struct StepBehavior {
+    FieldRef value, by, speed;
+};
+
+using Behavior =
+    std::variant<MoveBehavior, SetBehavior, AddBehavior, StepBehavior>;
 
 // Runs every tick.
 struct System {
@@ -228,6 +237,20 @@ struct Calendar {
     std::vector<Part> parts;
 };
 
+// What a key does to the entity a player controls: the events sent when it goes
+// down and when it comes up. A key may have only one of them.
+struct KeyEvents {
+    std::optional<EventId> down, up;
+};
+
+// Which entity a player controls and what the keys say to it. The player's
+// entity is the first of the type, by index.
+struct Controls {
+    std::string name;
+    std::size_t entity; // index into Content::entities
+    std::vector<std::pair<Key, KeyEvents>> keys;
+};
+
 constexpr std::size_t max_choice_options = 9;
 
 // What a player can answer: `send` goes to every entity, as from outside.
@@ -273,6 +296,7 @@ struct Content {
     std::vector<Message> messages;
     std::vector<Activity> activities;
     std::optional<Calendar> calendar;
+    std::optional<Controls> controls;
     std::vector<Role> roles;
 };
 

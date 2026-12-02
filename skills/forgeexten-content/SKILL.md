@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions and the built-in move, set and add behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -192,6 +192,40 @@ register.rule("demo:hit_lands", { on = "demo:swung", send = "demo:struck", to = 
 - A field comes to hold the id and generation of another entity (a target) through the second number: an entity emits its own `engine:self.id` with `carry` and `engine:self.gen` with `carry2`, a `send` rule hands both on, and `on = { event = { to = state, store = "alias.field", store2 = "alias.field" } }` keeps them. Of several entities that emit in the same tick, the one with the largest first number is kept, with its own second number.
 - `carry2` only goes with `carry`, and only rules that reach by id read it.
 
+## Controls
+
+`register.controls(name, { entity, keys })` says which entity a player controls and what its keys do. Only `ForgeExten run --window` reads the keyboard. One per game.
+
+```lua
+register.component("demo:walk", { speed = 4, forward = 1 })
+register.machine("demo:walker_logic", {
+    with = { pos = "engine:position", walk = "demo:walk" },
+    initial = "idle",
+    states = {
+        idle = { on = { ["demo:w_down"] = "forward" } },
+        forward = {
+            run = behavior.step { value = "pos.z", by = "walk.forward", speed = "walk.speed" },
+            on = { ["demo:w_up"] = "idle" },
+        },
+    },
+})
+register.entity("demo:walker", {
+    components = { ["engine:position"] = {}, ["demo:walk"] = {} },
+    machine = "demo:walker_logic",
+})
+register.controls("demo:keys", {
+    entity = "demo:walker",
+    keys = { w = { down = "demo:w_down", up = "demo:w_up" } },
+})
+```
+
+- A key goes down and comes up. Each key lists an event for `down`, for `up` or for both; the entity's machine must hear every event listed, or the boot fails. A held key sends nothing again: the state it started keeps running until `up`.
+- The controlled entity is the first of the type, by index. If it ceases to exist, the next one is. Without one, keys do nothing.
+- Key names: `a` to `z`, `0` to `9`, `space`, `left`, `right`, `up`, `down`, `shift`, `ctrl`, `enter`, `escape`.
+- Events reach the entity at the tick after the key, as from outside: rules do not answer them through `emitter` or `carried`, since nobody emitted them.
+- An entity has one machine, so two keys held together need states for the pair (`forward_left`) or a second entity. This is the cost of keys as events.
+- `play` and `run` without a window have no keys.
+
 ## Messages
 
 `register.message(event, text)` is the line the log shows when an entity emits the event, with `{field}` replaced by that field of the emitter, as in `register.message("demo:died", "{name} {surname} dies at {age}.")`.
@@ -263,8 +297,9 @@ Scene events that are due are applied first, and rules answer what waited. Then 
 | `behavior.move { value, to, speed }` | three number fields, all required | Takes `value` toward `to` by `speed` per second. Finished when it arrives. `speed` must be greater than zero |
 | `behavior.set { value, to }` | two number fields, both required | Copies `to` into `value`. Finished at once |
 | `behavior.add { value, by }` | two number fields, both required | Adds `by`, which may be negative, to `value`. Finished at once |
+| `behavior.step { value, by, speed }` | three number fields, all required | Adds `by` times `speed` per second to `value`, every tick it runs. Never finished, so a state that steps needs no `done` and ends by an event. It can run in a system. `by` may be negative or zero |
 
-`set` and `add` run once, so they only go in a state `run`, and the state needs `done`. A system runs every tick and rejects them. There are no constants: the number goes in a field of its own, as with `when`. Each one takes its state and a tick, since `done` is followed in the same tick and the next state starts its `run` on the next tick. A state whose `when` holds on entry skips its `run`, so it does not apply them. Example, a purchase:
+`set` and `add` run once, so they only go in a state `run`, and the state needs `done`. A system runs every tick and rejects them; only `move` and `step` run in a system. There are no constants: the number goes in a field of its own, as with `when`. Each one takes its state and a tick, since `done` is followed in the same tick and the next state starts its `run` on the next tick. A state whose `when` holds on entry skips its `run`, so it does not apply them. Example, a purchase:
 
 ```lua
 register.component("base:purse", { coins = 10, price = -3 })

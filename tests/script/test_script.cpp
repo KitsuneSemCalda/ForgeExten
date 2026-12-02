@@ -141,10 +141,10 @@ TEST_CASE("invalid registrations stop the boot with a message") {
         {system_script(with + "run = behavior.move {}"), "is required"},
         {system_script(with + "run = behavior.set { value = 'c.n', "
                               "to = 'c.n' }"),
-         "only move can run in a system"},
+         "only move and step can run in a system"},
         {system_script(with + "run = behavior.add { value = 'c.n', "
                               "by = 'c.n' }"),
-         "only move can run in a system"},
+         "only move and step can run in a system"},
         {state("run = behavior.set { value = 'c.n', to = 'c.n' }"),
          "needs done"},
         {state("run = behavior.add { value = 'c.n', by = 'c.n' }"),

@@ -163,6 +163,10 @@ class Display {
         if (!window_.poll()) {
             return false;
         }
+        // keys act on the entity of the player at the next tick
+        for (const render::KeyEvent &key : window_.keys()) {
+            game.press(key.key, key.down);
+        }
         const std::uint32_t capacity = game.world().capacity();
         reserve(capacity); // does nothing unless the world has grown
         game.snapshot(views_);

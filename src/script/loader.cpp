@@ -135,11 +135,12 @@ void Loader::system(const sol::object &name_value,
         }
     }
     result.behavior = read_behavior(take(table, "run"), aliases, name + ".run");
-    if (!std::holds_alternative<content::MoveBehavior>(result.behavior)) {
+    if (!std::holds_alternative<content::MoveBehavior>(result.behavior) &&
+        !std::holds_alternative<content::StepBehavior>(result.behavior)) {
         // a system runs every tick, so set and add would depend on the tick
         // rate; a state with `done` runs them once
-        fail(name + ".run: only move can run in a system; set and add run in "
-                    "a state with done");
+        fail(name + ".run: only move and step can run in a system; set and add "
+                    "run in a state with done");
     }
     append(systems_, content.systems, std::move(result));
 }
@@ -263,6 +264,7 @@ void Loader::machine(const sol::object &name_value,
         }
         if (state.run &&
             !std::holds_alternative<content::MoveBehavior>(*state.run) &&
+            !std::holds_alternative<content::StepBehavior>(*state.run) &&
             !state.done) {
             // without done the state would apply it again every tick
             fail(what + ".run: set and add run once, so the state needs done");
@@ -302,6 +304,85 @@ void Loader::machine(const sol::object &name_value,
         fail(name + ".initial cannot be a destroy state");
     }
     append(machines_, content.machines, std::move(result));
+}
+
+void Loader::controls(const sol::object &name_value,
+                      const sol::object &definition) {
+    const std::string name = read_name(name_value, "controls name");
+    if (package != nullptr && namespace_of(name) != package->name) {
+        fail("controls " + name + " must be in the namespace of its package");
+    }
+    if (content.controls) {
+        fail("controls " + name + ": a game has only one set of controls");
+    }
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name, {"entity", "keys"});
+    content::Controls result;
+    result.name = name;
+    const std::string type =
+        read_string(take(table, "entity"), name + ".entity");
+    const auto index = position_of(entities_, type);
+    if (!index) {
+        fail(name + ".entity: unknown entity '" + type + "'");
+    }
+    result.entity = *index;
+    const std::string what = name + ".keys";
+    for (const auto &[key_name, value] :
+         read_table(take(table, "keys"), what)) {
+        const auto key = content::key_from_name(key_name);
+        if (!key) {
+            fail(what + ": unknown key '" + key_name + "'");
+        }
+        const std::string where = what + "." + key_name;
+        const Table entry = read_table(value, where);
+        reject_unknown_keys(entry, where, {"down", "up"});
+        content::KeyEvents events;
+        if (const auto down = take(entry, "down"); !is_nil(down)) {
+            events.down = event_id(read_name(down, where + ".down"));
+        }
+        if (const auto up = take(entry, "up"); !is_nil(up)) {
+            events.up = event_id(read_name(up, where + ".up"));
+        }
+        if (!events.down && !events.up) {
+            fail(where + " needs down or up");
+        }
+        result.keys.emplace_back(*key, events);
+    }
+    if (result.keys.empty()) {
+        fail(what + " needs at least one key");
+    }
+    content.controls = std::move(result);
+}
+
+void Loader::check_controls() {
+    if (!content.controls) {
+        return;
+    }
+    const content::Controls &controls = *content.controls;
+    const content::EntityType &type = content.entities[controls.entity];
+    if (!type.machine) {
+        fail(controls.name + ".entity: '" + type.name +
+             "' has no machine to receive keys");
+    }
+    const content::Machine &machine = content.machines[*type.machine];
+    const auto heard = [&](content::EventId event) {
+        return std::ranges::any_of(
+            machine.states, [&](const content::State &state) {
+                return std::ranges::any_of(
+                    state.transitions,
+                    [&](const content::Transition &transition) {
+                        return transition.on == event;
+                    });
+            });
+    };
+    for (const auto &[key, events] : controls.keys) {
+        for (const auto event : {events.down, events.up}) {
+            if (event && !heard(*event)) {
+                fail(controls.name + ": nothing in " + machine.name +
+                     " hears '" + content.events[*event] + "'");
+            }
+        }
+    }
 }
 
 void Loader::calendar(const sol::object &name_value,
@@ -870,6 +951,7 @@ void Loader::check_reach() {
 
 void Loader::finish() {
     check_reach();
+    check_controls();
     for (content::Role &role : content.roles) {
         finish_role(role);
     }

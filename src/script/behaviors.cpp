@@ -30,6 +30,9 @@ void open_behaviors(sol::state &lua) {
     behavior.set_function("add", [](sol::object arguments) {
         return read_call("add", arguments, {"value", "by"});
     });
+    behavior.set_function("step", [](sol::object arguments) {
+        return read_call("step", arguments, {"value", "by", "speed"});
+    });
 }
 
 content::FieldRef Loader::field_ref(const BehaviorCall &call,
@@ -77,6 +80,9 @@ content::Behavior Loader::resolve(const BehaviorCall &call,
     }
     if (call.kind == "add") {
         return content::AddBehavior{ref("value"), ref("by")};
+    }
+    if (call.kind == "step") {
+        return content::StepBehavior{ref("value"), ref("by"), ref("speed")};
     }
     return content::MoveBehavior{ref("value"), ref("to"), ref("speed")};
 }

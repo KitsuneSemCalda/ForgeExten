@@ -878,3 +878,71 @@ register.scene("t:field", { entities = {
     CHECK(hurt); // every swing reached the wolf, and nobody else
     CHECK(idle);
 }
+
+TEST_CASE("step adds its rate each tick and is never done") {
+    // coins move by price * cap per second: -3 * 8 = -24 a second
+    runtime::Game game(
+        effects("{ a = { run = behavior.step { value = 'p.coins', by = "
+                "'p.price', speed = 'p.cap' }, done = 'b' }, b = {} }"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    for (int i = 1; i <= 120; ++i) {
+        game.tick();
+        CHECK(game.state(entity) == "a");
+        CHECK(game.world().value(entity, 0, coins) ==
+              doctest::Approx(10.0f - 0.4f * static_cast<float>(i)));
+    }
+}
+
+TEST_CASE("a state that steps needs no done, and an event ends it") {
+    runtime::Game game(
+        script::load_script(
+            "register.component('t:p', { coins = 10, price = -3, cap = 8 })"
+            "register.machine('t:m', { with = { p = 't:p' }, initial = 'a', "
+            "states = { a = { run = behavior.step { value = 'p.coins', by = "
+            "'p.price', speed = 'p.cap' }, on = { ['t:stop'] = 'b' } }, "
+            "b = {} } })"
+            "register.entity('t:e', { components = { ['t:p'] = {} }, "
+            "machine = 't:m' })"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    const auto stop = [&] {
+        for (content::EventId i = 0; i < game.content().events.size(); ++i) {
+            if (game.content().events[i] == "t:stop") {
+                return i;
+            }
+        }
+        return content::EventId{0};
+    }();
+    const auto coins_field =
+        find_named(game.content().components[0].fields, "coins").value();
+    game.tick();
+    game.tick();
+    game.send(stop, entity);
+    const float stopped = game.world().value(entity, 0, coins_field);
+    game.tick();
+    CHECK(game.state(entity) == "b");
+    CHECK(game.world().value(entity, 0, coins_field) == stopped);
+}
+
+TEST_CASE("a system can step") {
+    runtime::Game game(
+        script::load_script(
+            "register.component('t:p', { coins = 0, one = 1, cap = 60 })"
+            "register.system('t:s', { with = { p = 't:p' }, run = "
+            "behavior.step { value = 'p.coins', by = 'p.one', speed = "
+            "'p.cap' } })"
+            "register.machine('t:m', { with = { p = 't:p' }, initial = 'a', "
+            "states = { a = {} } })"
+            "register.entity('t:e', { components = { ['t:p'] = {} }, "
+            "machine = 't:m' })"),
+        4);
+    const ecs::Entity entity = game.spawn(0);
+    const auto coins_field =
+        find_named(game.content().components[0].fields, "coins").value();
+    for (int i = 0; i < 30; ++i) {
+        game.tick();
+    }
+    CHECK(game.world().value(entity, 0, coins_field) ==
+          doctest::Approx(30.0f)); // 60 a second, 1 per tick
+}

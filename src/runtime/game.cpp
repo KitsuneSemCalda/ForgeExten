@@ -65,6 +65,15 @@ bool apply(ecs::World &world, ecs::Entity entity,
     return true;
 }
 
+// Step goes on for as long as it runs: it is never done.
+bool apply(ecs::World &world, ecs::Entity entity,
+           const content::StepBehavior &step) {
+    at(world, entity, step.value) += at(world, entity, step.by) *
+                                     at(world, entity, step.speed) *
+                                     fixed_step_seconds;
+    return false;
+}
+
 bool holds(ecs::World &world, ecs::Entity entity,
            const content::Condition &condition) {
     const float value = at(world, entity, condition.value);
@@ -491,6 +500,41 @@ void Game::broadcast(std::size_t machine, content::EventId event,
     world_.each(required, {}, [&](ecs::Entity entity) {
         deliver(machine, entity, event, value, value2);
     });
+}
+
+std::optional<ecs::Entity> Game::controlled() {
+    if (!content_.controls) {
+        return std::nullopt;
+    }
+    std::optional<ecs::Entity> first;
+    const ecs::ComponentId required[] = {
+        type_component(content_.controls->entity)};
+    world_.each(required, {}, [&](ecs::Entity entity) {
+        if (!first || entity.index < first->index) {
+            first = entity;
+        }
+    });
+    return first;
+}
+
+bool Game::press(content::Key key, bool down) {
+    if (!content_.controls) {
+        return false;
+    }
+    for (const auto &[bound, events] : content_.controls->keys) {
+        if (bound != key) {
+            continue;
+        }
+        const std::optional<content::EventId> event =
+            down ? events.down : events.up;
+        const std::optional<ecs::Entity> target = controlled();
+        if (!event || !target) {
+            return false;
+        }
+        send(*event, target);
+        return true;
+    }
+    return false;
 }
 
 void Game::send(content::EventId event, std::optional<ecs::Entity> target) {

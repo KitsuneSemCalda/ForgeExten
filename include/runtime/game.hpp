@@ -96,6 +96,14 @@ class Game {
     void send(content::EventId event,
               std::optional<ecs::Entity> target = std::nullopt);
 
+    // The entity a player controls: the first, by index, of the type that the
+    // game's controls name. None without controls or without such an entity.
+    std::optional<ecs::Entity> controlled();
+
+    // A key went down or up: sends the event that the controls give it to the
+    // controlled entity, as send() does. False when nothing was sent.
+    bool press(content::Key key, bool down);
+
     // Advances one fixed step: sends the scene events that are due, answers the
     // events that wait, runs the current states, answers what they emitted,
     // runs the systems, and last creates and destroys entities.

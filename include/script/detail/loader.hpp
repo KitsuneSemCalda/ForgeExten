@@ -54,6 +54,9 @@ class Loader {
 
     void calendar(const sol::object &name_value, const sol::object &definition);
 
+    // Which entity the keys of a player reach, and with what events.
+    void controls(const sol::object &name_value, const sol::object &definition);
+
     void role(const sol::object &name_value, const sol::object &definition);
 
     // Checks and links that need every registration to be in.
@@ -103,6 +106,8 @@ class Loader {
                        About about) const;
     content::Choice read_choice(const sol::object &value,
                                 const std::string &what);
+    // The entity of the controls must hear the events of its keys.
+    void check_controls();
     // The checks of rules that act once for each entity that emits an event.
     void check_reach();
     // The checks of a role that need every machine and rule to be in.
