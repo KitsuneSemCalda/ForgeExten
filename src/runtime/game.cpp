@@ -16,6 +16,26 @@ namespace {
 constexpr std::size_t max_touches_per_body = 8;
 constexpr std::uint64_t max_checks_per_body = 64;
 
+// The grid of bodies (ADR 0039): a row of cells takes consecutive buckets, so
+// that the three a body looks at in each row are read in one go.
+constexpr std::uint32_t row_stride = 0x9e3779b1u;
+constexpr std::uint32_t min_buckets = 64;
+
+// The nine cells around a body must be nine buckets, whatever the size of the
+// table, or a pair would be looked at twice.
+constexpr bool rows_stay_apart() {
+    for (std::uint32_t table = min_buckets; table != 0; table *= 2) {
+        for (std::uint32_t rows = 1; rows <= 2; ++rows) {
+            const std::uint32_t offset = (rows * row_stride) & (table - 1);
+            if (offset <= 2 || offset >= table - 2) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+static_assert(rows_stay_apart());
+
 std::vector<std::size_t> field_counts(const content::Content &content) {
     std::vector<std::size_t> counts;
     for (const content::ComponentType &type : content.components) {
@@ -205,7 +225,7 @@ void Game::reserve_buffers() {
         const std::uint32_t capacity = world_.capacity();
         bodies_.reserve(capacity);
         cell_items_.resize(capacity);
-        std::uint32_t table = 1;
+        std::uint32_t table = min_buckets;
         while (table < 2 * capacity) {
             table *= 2;
         }
@@ -665,29 +685,27 @@ void Game::resolve_bodies() {
     }
     // bodies that touch are in neighboring cells of this size
     const float cell = 2.0f * widest;
-    const auto bucket = [&](float x, float z, int dx, int dz) {
+    const auto coordinate = [cell](float value) {
         // a tiny cell must not overflow the cast
-        const auto cx = static_cast<std::int32_t>(
-                            std::clamp(std::floor(x / cell), -1.0e9f, 1.0e9f)) +
-                        dx;
-        const auto cz = static_cast<std::int32_t>(
-                            std::clamp(std::floor(z / cell), -1.0e9f, 1.0e9f)) +
-                        dz;
-        return (static_cast<std::uint32_t>(cx) * 73856093u ^
-                static_cast<std::uint32_t>(cz) * 19349663u) &
-               cell_mask_;
+        return static_cast<std::uint32_t>(static_cast<std::int32_t>(
+            std::clamp(std::floor(value / cell), -1.0e9f, 1.0e9f)));
+    };
+    const auto bucket = [this](std::uint32_t cx, std::uint32_t cz) {
+        return (cz * row_stride + cx) & cell_mask_;
+    };
+    const auto bucket_of = [&](const Body &body) {
+        return bucket(coordinate(body.x), coordinate(body.z));
     };
     std::ranges::fill(cell_start_, 0);
     for (const Body &body : bodies_) {
-        ++cell_start_[bucket(body.x, body.z, 0, 0) + 1];
+        ++cell_start_[bucket_of(body) + 1];
     }
     for (std::size_t i = 0; i <= cell_mask_; ++i) {
         cell_start_[i + 1] += cell_start_[i];
     }
     // fills the cells, moving each start to the end of its cell for a while
     for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        cell_items_[cell_start_[bucket(bodies_[i].x, bodies_[i].z, 0, 0)]++] =
-            i;
+        cell_items_[cell_start_[bucket_of(bodies_[i])]++] = i;
     }
     for (std::size_t i = cell_mask_ + 1; i > 0; --i) {
         cell_start_[i] = cell_start_[i - 1];
@@ -698,24 +716,27 @@ void Game::resolve_bodies() {
     std::uint64_t checks = 0;
     bool full = false;
     for (std::uint32_t i = 0; i < bodies_.size() && !full; ++i) {
-        std::array<std::uint32_t, 9> cells;
+        // the parts of cell_items_ with the cells around this body: one for
+        // each row of three, or three where the row wraps around the table
+        std::array<std::pair<std::uint32_t, std::uint32_t>, 9> ranges;
         std::size_t count = 0;
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const std::uint32_t found =
-                    bucket(bodies_[i].x, bodies_[i].z, dx, dz);
-                // different cells can share a bucket, which is read once
-                if (std::find(cells.begin(), cells.begin() + count, found) ==
-                    cells.begin() + count) {
-                    cells[count++] = found;
-                }
+        const std::uint32_t cx = coordinate(bodies_[i].x);
+        const std::uint32_t cz = coordinate(bodies_[i].z);
+        // unsigned, so that -1 wraps as the cells do
+        for (const std::uint32_t dz : {~0u, 0u, 1u}) {
+            const std::uint32_t first = bucket(cx - 1, cz + dz);
+            // cell_start_[b] is where bucket b starts, [b + 1] the next one
+            if (first + 2 <= cell_mask_) {
+                ranges[count++] = {cell_start_[first], cell_start_[first + 3]};
+                continue;
+            }
+            for (std::uint32_t n = 0; n < 3; ++n) {
+                const std::uint32_t at = (first + n) & cell_mask_;
+                ranges[count++] = {cell_start_[at], cell_start_[at + 1]};
             }
         }
         for (std::size_t c = 0; c < count && !full; ++c) {
-            // cell_start_[cell] is where it starts, and [cell + 1] where the
-            // next one does
-            for (std::uint32_t k = cell_start_[cells[c]];
-                 k < cell_start_[cells[c] + 1]; ++k) {
+            for (std::uint32_t k = ranges[c].first; k < ranges[c].second; ++k) {
                 const std::uint32_t j = cell_items_[k];
                 if (j <= i) {
                     continue;

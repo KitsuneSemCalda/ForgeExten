@@ -5,6 +5,8 @@
 
 #include <cmath>
 #include <limits>
+#include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -321,4 +323,57 @@ TEST_CASE("bodies and contacts are checked at boot") {
                           "register.contact('t:c', { a = 't:b', b = 't:b', "
                           "event = 't:touched' })",
                       "anything"));
+}
+
+TEST_CASE("every pair of bodies that overlap is told once, anywhere on the "
+          "grid") {
+    const std::string rocks = R"(
+register.component("t:count", { n = 0 })
+register.machine("t:rock_logic", {
+    initial = "still",
+    states = { still = { on = { ["t:clacked"] = "still" } } },
+})
+register.entity("t:rock", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.5 } },
+    machine = "t:rock_logic",
+})
+register.contact("t:clack", { a = "t:rock", b = "t:rock", event = "t:clacked" })
+)";
+    constexpr std::uint32_t count = 200;
+    // a small world has a small table, which rows of cells wrap around
+    runtime::Game game(script::load_script(rocks), count);
+    const auto position = content::find_named(game.content().components,
+                                              content::position_component)
+                              .value();
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> part(-12.0f, 12.0f);
+    std::vector<ecs::Entity> made;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        made.push_back(game.spawn(0));
+    }
+    // few rows of cells wrap around, so many layouts are tried
+    for (int layout = 0; layout < 50; ++layout) {
+        std::vector<std::pair<float, float>> at;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            at.emplace_back(part(random), part(random));
+            game.world().value(made[i], position, 0) = at[i].first;
+            game.world().value(made[i], position, 2) = at[i].second;
+        }
+        std::set<std::pair<std::uint32_t, std::uint32_t>> expected, told;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            for (std::uint32_t j = i + 1; j < count; ++j) {
+                if (std::hypot(at[i].first - at[j].first,
+                               at[i].second - at[j].second) < 1.0f) {
+                    expected.emplace(made[i].index, made[j].index);
+                }
+            }
+        }
+        REQUIRE(expected.size() > 20);
+        game.tick();
+        for (const auto &touch : game.touches()) {
+            told.emplace(std::minmax(touch.a.index, touch.b.index));
+        }
+        CHECK(told == expected);
+        CHECK(game.touches().size() == expected.size());
+    }
 }

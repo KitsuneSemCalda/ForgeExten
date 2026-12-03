@@ -300,7 +300,7 @@ class Game {
         std::uint32_t type;
     };
     std::vector<Body> bodies_;
-    // a hash of the cell of each body, sorted: where each cell starts in
+    // the bucket of the cell of each body, sorted: where each bucket starts in
     // cell_items_, which holds positions in bodies_
     std::vector<std::uint32_t> cell_start_, cell_items_;
     std::uint32_t cell_mask_ = 0;
