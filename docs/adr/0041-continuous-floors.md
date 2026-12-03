@@ -12,6 +12,7 @@ Floors of about 10 000 km² (sizes vary), continuous inside, separate maps joine
 
 - A floor is cut into square **chunks** of fixed size. A chunk is the unit of activity and of ownership.
 - **Two rates.** A chunk near a player runs at 60 Hz, with hysteresis. Every other chunk runs at 1 Hz, its work spread over the 60 ticks of a second, **without body collisions**. Nothing sleeps.
+- **The unit of sharding is the process**, not the machine. The same world runs as processes on one machine or spread over several, by configuration (stated by the user).
 - A process owns a set of chunks. Assignment is static at first; moving chunks between processes comes only when a measurement asks for it.
 - At a border between processes: one **real** entity with a single writer, and read-only **ghosts** on the neighbor for entities within a ghost distance of the border. Messages to a ghost go to the real one. Authority moves with an extra margin past the border, so an entity walking along it does not flip.
 - Effects across a border arrive at least one tick later. This is an exception to [ADR 0019](0019-same-tick-answers.md).
