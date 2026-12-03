@@ -224,6 +224,23 @@ TEST_CASE("the fingerprint is the same for the same game and not for another") {
     CHECK(content::fingerprint(a) != content::fingerprint(c));
 }
 
+TEST_CASE("a server asks the system for the receive buffer it is told to") {
+    // sizes that a system gives without being configured for it
+    for (const std::size_t asked :
+         {std::size_t{64} << 10, std::size_t{128} << 10}) {
+        runtime::Game game(content_of(world), 4);
+        net::ServerOptions options;
+        options.receive_buffer = asked;
+        CHECK(net::Server(game, options).receive_buffer() == asked);
+    }
+    runtime::Game game(content_of(world), 4);
+    net::ServerOptions options;
+    options.receive_buffer = 0; // what ENet set stays
+    CHECK(net::Server(game, options).receive_buffer() > 128u << 10);
+    options.receive_buffer = net::max_receive_buffer + 1;
+    CHECK_THROWS(net::Server(game, options));
+}
+
 TEST_CASE("a server needs controls to have someone join as") {
     runtime::Game game(content_of("register.component('t:c', {})"), 4);
     CHECK_THROWS(net::Server(game, {}));

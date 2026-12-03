@@ -4,6 +4,7 @@
 #include "net/protocol.hpp"
 #include "runtime/game.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -21,6 +22,9 @@ struct ZoneOptions {
     std::vector<LinkPeer> peers; // the others, which can also be added later
 };
 
+// The most that ServerOptions::receive_buffer can ask for.
+constexpr std::size_t max_receive_buffer = 64u << 20;
+
 struct ServerOptions {
     // Where to listen. 0 asks for any free port; port() says which.
     std::uint16_t port = 0;
@@ -29,6 +33,10 @@ struct ServerOptions {
     std::size_t max_players = 64;
     // Entities farther than this from a player are not told to it.
     float interest_radius = 60.0f;
+    // Bytes the system is asked to keep for what arrives between two polls:
+    // what does not fit is lost (ADR 0042). 0 leaves what ENet sets, 256 KiB.
+    // The system may give less, and then the server warns.
+    std::size_t receive_buffer = 4u << 20;
     // Each player gets a snapshot every this many ticks, and one share of the
     // players is told on each tick.
     unsigned snapshot_every = 3;
@@ -50,6 +58,9 @@ class Server {
 
     std::uint16_t port() const;
     std::size_t players() const;
+
+    // The bytes the system gave for what arrives, as it was asked for them.
+    std::size_t receive_buffer() const;
 
     // How many packets were not messages of ours, since the start.
     std::uint64_t malformed() const;

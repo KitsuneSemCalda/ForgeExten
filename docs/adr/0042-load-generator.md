@@ -1,7 +1,7 @@
 # 0042. A load generator, and what one server process carries
 
 - Date: 2026-12-03
-- Status: the generator is implemented and was run by hand; stage 0 of [ADR 0041](0041-continuous-floors.md). The larger receive buffer below was measured in a copy and is not in the engine.
+- Status: the generator is implemented and was run by hand; stage 0 of [ADR 0041](0041-continuous-floors.md). The user chose a configurable receive buffer, which is implemented, tested and measured.
 
 ## Decision
 
@@ -13,7 +13,7 @@ Alternatives: timing the server's parts in `bench`, which leaves out ENet and th
 
 i5-1135G7, release, 27 500 things, server and clients on the same machine, one run of each. Milliseconds of a 16.7 ms tick.
 
-As the engine is now:
+Before the change, with the 256 KB that ENet sets:
 
 | players | joined | tick | send | all, mean | all, p99 | ticks/s |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -24,7 +24,7 @@ As the engine is now:
 | 3000 | 2942 in 60 s | 3.3 | 11.6 | 18.4 | 32.0 | 54 |
 | 4000 | 2309 in 60 s | 3.1 | 9.5 | 14.7 | 27.7 | 60 |
 
-With the server's receive buffer at 4 MB instead of ENet's 256 KB:
+With the server's receive buffer at 4 MB (measured in a copy first):
 
 | players | joined | send | all, mean | all, p99 | ticks/s | datagrams dropped |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -34,8 +34,14 @@ With the server's receive buffer at 4 MB instead of ENet's 256 KB:
 | 4000 | 4000 in 2.8 s | 16.6 | 21.8 | 36.4 | 46 | 217 620 |
 
 - **The receive buffer loses datagrams.** With 2000 players and no things, the kernel counted 850 172 `RcvbufErrors` and 1564 players stayed; with 4 MB, 928 and 2000. The server polls once a tick, and what arrives in between does not fit.
-- **About 2000 players** is what one process holds at 60 ticks a second here, with 8 ticks of 600 over budget. Past that, sending dominates.
+- **About 2000 players** is what one process holds at 60 ticks a second here on average. Past that, sending dominates.
 - 100 000 things with 1000 players does not fit: the tick alone is 13 ms, 19.7 ms in all, 51 ticks/s.
+
+## The buffer is a setting
+
+`ServerOptions::receive_buffer`, 4 MiB by default, `serve --receive-buffer KiB`, 0 to leave ENet's 256 KiB, at most 64 MiB. `Server::receive_buffer()` says what the system gave, and the server warns when it is less than asked. A fixed 4 MB was offered; the user chose the setting. The send buffer stays as ENet sets it: nothing measured asks for more.
+
+With the change in the engine, 2000 players and 27 500 things, four runs: 12.2 to 13.6 ms on average, p99 from 16.5 to 28.6 ms, 6 to 64 ticks of 600 over budget, 60 ticks/s. 1000 players: 8.2 ms, p99 10.3. 3000: 58 ticks/s. 4000: 41 ticks/s, all joined. So **2000 is the edge, not a comfortable load**: the tail goes over the budget and varies from run to run.
 
 ## Not covered
 
@@ -46,4 +52,5 @@ This machine allows 4 MB (`net.core.rmem_max`); where the limit is lower, the ke
 ## Revisit when
 
 - the server is run over a real network;
-- the buffer or the way of sending changes: measure again.
+- the way of sending changes: measure again;
+- datagrams are still dropped below 2000 players on another system.

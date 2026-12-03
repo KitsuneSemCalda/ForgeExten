@@ -695,6 +695,15 @@ int serve(int argc, char **argv) {
                 return 1;
             }
             options.max_players = static_cast<std::size_t>(count);
+        } else if (argument == "--receive-buffer") {
+            std::uint64_t kib = 0;
+            if (!read_count(next(), kib) ||
+                kib > net::max_receive_buffer / 1024) {
+                spdlog::error("--receive-buffer needs KiB from 0 to {}",
+                              net::max_receive_buffer / 1024);
+                return 1;
+            }
+            options.receive_buffer = static_cast<std::size_t>(kib) * 1024;
         } else if (argument == "--ticks") {
             std::uint64_t count = 0;
             if (!read_count(next(), count)) {
@@ -939,7 +948,8 @@ void log_usage() {
     spdlog::info("       ForgeExten licenses");
 #ifdef FORGEEXTEN_NET
     spdlog::info("       ForgeExten serve [--port N] [--public] "
-                 "[--max-players N] [--ticks N] [--load file] [--save file] "
+                 "[--max-players N] [--receive-buffer KiB] [--ticks N] "
+                 "[--load file] [--save file] "
                  "[--save-every seconds] [--zone name --link-key secret "
                  "--link-port N [--link-public] [--peer zone=linkhost:linkport,"
                  "clienthost:clientport]...] [packages directory]");

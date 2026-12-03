@@ -28,6 +28,24 @@ constexpr std::size_t max_places = 4095; // ENet's limit
 // A peer that has not said hello by then is a stranger holding a place.
 constexpr enet_uint32 hello_timeout_ms = 5000;
 
+// What the system keeps for arriving datagrams, in the terms of SO_RCVBUF. ENet
+// can set it but not read it. 0 when it cannot be read.
+std::size_t receive_buffer_of(ENetSocket socket) {
+    int bytes = 0;
+#ifdef _WIN32
+    int size = sizeof bytes;
+    const int failed = getsockopt(socket, SOL_SOCKET, SO_RCVBUF,
+                                  reinterpret_cast<char *>(&bytes), &size);
+#else
+    socklen_t size = sizeof bytes;
+    const int failed = getsockopt(socket, SOL_SOCKET, SO_RCVBUF, &bytes, &size);
+#endif
+#ifdef __linux__
+    bytes /= 2; // Linux keeps, and reports, twice what was asked
+#endif
+    return failed == 0 && bytes > 0 ? static_cast<std::size_t>(bytes) : 0;
+}
+
 } // namespace
 
 struct Server::Impl {
@@ -389,6 +407,10 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
         throw std::runtime_error("max_players must be from 1 to " +
                                  std::to_string(max_places - spare_places));
     }
+    if (options.receive_buffer > max_receive_buffer) {
+        throw std::runtime_error("receive_buffer must be at most " +
+                                 std::to_string(max_receive_buffer) + " bytes");
+    }
     if (enet_initialize() != 0) {
         throw std::runtime_error("ENet did not start");
     }
@@ -406,6 +428,16 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
     if (impl.host == nullptr) {
         throw std::runtime_error("cannot listen on port " +
                                  std::to_string(options.port));
+    }
+    if (options.receive_buffer != 0) {
+        enet_socket_set_option(impl.host->socket, ENET_SOCKOPT_RCVBUF,
+                               static_cast<int>(options.receive_buffer));
+        const std::size_t given = receive_buffer_of(impl.host->socket);
+        if (given < options.receive_buffer) {
+            spdlog::warn("the system gave {} bytes of receive buffer, not {}: "
+                         "with many players messages are lost",
+                         given, options.receive_buffer);
+        }
     }
     ENetAddress bound;
     if (enet_socket_get_address(impl.host->socket, &bound) != 0) {
@@ -460,6 +492,9 @@ bool Server::linked(std::uint32_t zone) const {
 
 std::uint16_t Server::port() const { return impl_->port; }
 std::size_t Server::players() const { return impl_->joined; }
+std::size_t Server::receive_buffer() const {
+    return receive_buffer_of(impl_->host->socket);
+}
 std::uint64_t Server::malformed() const { return impl_->malformed; }
 Server::Stats Server::stats() const { return impl_->stats; }
 void Server::poll() { impl_->poll(); }
