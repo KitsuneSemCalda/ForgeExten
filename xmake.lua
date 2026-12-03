@@ -110,3 +110,16 @@ target("bench")
     add_includedirs("include")
     add_packages("lua", "sol2", "spdlog")
     set_rundir("$(projectdir)")
+
+-- Many players on one server, over loopback, run by hand (ADR 0042). It forks,
+-- so Linux only.
+if has_config("net") and is_plat("linux") then
+    target("load")
+        set_kind("binary")
+        set_default(false)
+        add_files("bench/load/*.cpp", "src/AK/*.cpp", "src/ecs/*.cpp",
+                  "src/content/*.cpp", "src/script/*.cpp", "src/runtime/*.cpp",
+                  "src/net/*.cpp")
+        add_includedirs("include")
+        add_packages("lua", "sol2", "spdlog", "enet")
+end
