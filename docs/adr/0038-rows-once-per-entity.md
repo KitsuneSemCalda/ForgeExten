@@ -14,7 +14,7 @@ Every field read went through `World::value`, which checks that the entity is al
 - `World::each_rows(with, without, fn)` iterates as `each` does and gives `fn` the entity's row in each component of `with`, indexed by component id. It uses a buffer made at construction, so it does not allocate and cannot be called from inside itself.
 - The hot paths use it: conditions and `run` of states, systems, and reading the bodies. Behaviors are templates over how a field is reached (by entity, or by rows), so there is one copy of their rules.
 - The column is asked for on each access, not once before the loop: behaviors name their fields by component and field, and keeping pointers would need a second table. `column` is inline.
-- `bench/` and the `bench` target time a mixed load (four states changing at different paces, bodies, and the interest pass of a server). Run on a release build; not part of `xmake test`.
+- `bench/` and the `bench` target time a mixed load (four states changing at different paces, bodies, and the interest pass of a server; since 2026-12-03 also the message of each player, [ADR 0035](0035-deltas.md)). Run on a release build; not part of `xmake test`.
 
 Nothing changes in Lua, saves, the network or the order in which entities are processed.
 

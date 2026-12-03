@@ -2,6 +2,7 @@
 //   xmake f -m release && xmake build bench && xmake run bench
 // Nothing here is part of `xmake test`.
 
+#include "net/delta.hpp"
 #include "net/interest.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
@@ -123,6 +124,41 @@ void ticks(const char *what, const std::string &content, std::uint32_t count,
                  shuffled ? "shuffled" : "in order", us);
 }
 
+// What a server does to make the message of every player, all in one go:
+// `moving` in a hundred of what each one sees moved since the one before, which
+// it has acknowledged.
+void messages(std::vector<net::Snapshot> &seen, unsigned moving) {
+    std::vector<net::DeltaSender> senders(seen.size());
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t tick = 0;
+    std::size_t sent = 0;
+    std::vector<double> times;
+    for (int round = 0; round < 12; ++round) {
+        tick += 3;
+        for (net::Snapshot &snapshot : seen) {
+            snapshot.tick = tick;
+            for (std::size_t i = 0; i < snapshot.pieces.size(); ++i) {
+                if (i % 100 < moving) {
+                    snapshot.pieces[i].position[0] += 0.1f;
+                }
+            }
+        }
+        sent = 0;
+        const double start = now_us();
+        for (std::size_t p = 0; p < seen.size(); ++p) {
+            senders[p].make(seen[p], bytes);
+            sent += bytes.size();
+            senders[p].acknowledge(tick);
+        }
+        times.push_back(now_us() - start);
+    }
+    // the first rounds fill what each sender keeps
+    const double us = *std::min_element(times.begin() + 6, times.end());
+    spdlog::info("messages   {:>7} players, {:>3}% moving: {:.0f} us "
+                 "({:.2f} us and {} bytes each)",
+                 seen.size(), moving, us, us / seen.size(), sent / seen.size());
+}
+
 // What a server does to tell `players` what is near them, all in one go.
 void interest(std::uint32_t count, std::uint32_t players) {
     runtime::Game game(script::load_script(machine + solid), count);
@@ -147,6 +183,13 @@ void interest(std::uint32_t count, std::uint32_t players) {
                  "{:.0f} us, near {:.0f} us ({:.2f} us each, {} told)",
                  count, players, view, build, near, near / players,
                  told / (7 * players));
+    std::vector<net::Snapshot> seen(players);
+    for (std::uint32_t p = 0; p < players; ++p) {
+        grid.near(p * (count / players), seen[p].pieces);
+    }
+    for (const unsigned moving : {0u, 10u, 100u}) {
+        messages(seen, moving);
+    }
 }
 
 } // namespace
