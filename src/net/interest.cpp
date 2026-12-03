@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 namespace forgeexten::net {
@@ -32,7 +33,7 @@ Interest::Interest(std::uint32_t capacity) {
     start_.resize(std::size_t{table} + 1);
     mask_ = table - 1;
     items_.reserve(capacity);
-    candidates_.reserve(capacity);
+    keys_.reserve(capacity);
 }
 
 std::uint32_t Interest::bucket(float x, float z, int dx, int dz) const {
@@ -71,6 +72,7 @@ void Interest::build(std::span<const runtime::EntityView> views, float radius) {
         start_[i + 1] += start_[i];
     }
     items_.resize(counted);
+    keys_.resize(counted); // no player can find more than all of them
     for (std::uint32_t i = 0; i < views.size(); ++i) {
         if (usable(views[i])) {
             const auto cell =
@@ -96,36 +98,43 @@ void Interest::near(std::uint32_t viewer, std::vector<Piece> &out) {
     std::size_t count = 0;
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dx = -1; dx <= 1; ++dx) {
-            const std::uint32_t found = bucket(at[0], at[2], dx, dz);
+            const std::uint32_t cell = bucket(at[0], at[2], dx, dz);
             // different cells can share a bucket, which is read once
-            if (std::find(cells.begin(), cells.begin() + count, found) ==
+            if (std::find(cells.begin(), cells.begin() + count, cell) ==
                 cells.begin() + count) {
-                cells[count++] = found;
+                cells[count++] = cell;
             }
         }
     }
-    candidates_.clear();
+    // Every entry is written and the count moves only past those within the
+    // radius, so that there is no branch to guess (ADR 0040).
+    std::size_t found = 0;
     for (std::size_t c = 0; c < count; ++c) {
         for (std::uint32_t k = start_[cells[c]]; k < start_[cells[c] + 1];
              ++k) {
             const Item &item = items_[k];
-            const std::uint32_t i = item.view;
             const float dx = item.x - at[0];
             const float dz = item.z - at[2];
             const float squared = dx * dx + dz * dz;
-            if (squared <= radius_ * radius_) {
-                candidates_.emplace_back(i == viewer ? -1.0f : squared, i);
-            }
+            // the bits of a float that is not negative order as its value
+            // does; the viewer is below any distance
+            const std::uint64_t distance =
+                item.view == viewer
+                    ? 0u
+                    : std::bit_cast<std::uint32_t>(squared) + 1u;
+            keys_[found] = distance << 32 | item.view;
+            found += squared <= radius_ * radius_ ? 1u : 0u;
         }
     }
-    // the nearest fit in a packet, the viewer first of all (-1 is below any
-    // distance)
-    if (candidates_.size() > max_pieces) {
-        std::nth_element(candidates_.begin(), candidates_.begin() + max_pieces,
-                         candidates_.end());
-        candidates_.resize(max_pieces);
+    // the nearest fit in a packet, equal distances by place in the views
+    if (found > max_pieces) {
+        const auto first = keys_.begin();
+        std::nth_element(first, first + max_pieces,
+                         first + static_cast<std::ptrdiff_t>(found));
+        found = max_pieces;
     }
-    for (const auto &[squared, i] : candidates_) {
+    for (std::size_t k = 0; k < found; ++k) {
+        const auto i = static_cast<std::uint32_t>(keys_[k]);
         const runtime::EntityView &view = views_[i];
         out.push_back({view.entity.index, static_cast<std::uint16_t>(view.type),
                        static_cast<std::uint16_t>(view.state), *view.position});

@@ -7,7 +7,6 @@
 
 #include <cstdint>
 #include <span>
-#include <utility>
 #include <vector>
 
 namespace forgeexten::net {
@@ -45,7 +44,8 @@ class Interest {
     std::vector<std::uint32_t> start_;
     std::vector<Item> items_;
     std::uint32_t mask_ = 0;
-    std::vector<std::pair<float, std::uint32_t>> candidates_;
+    // for near(): distance and view of each one found, in one number
+    std::vector<std::uint64_t> keys_;
 };
 
 } // namespace forgeexten::net
