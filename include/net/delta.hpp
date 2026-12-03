@@ -26,7 +26,7 @@ class DeltaSender {
     // Replaces `out` with the message for `snapshot`: a delta against the
     // newest acknowledged snapshot if there is one and it is not too old, and
     // otherwise the snapshot itself. Returns whether it is a delta. The ticks
-    // must grow from one call to the next.
+    // must grow from one call to the next. Pieces past max_pieces are left out.
     bool make(const Snapshot &snapshot, std::vector<std::uint8_t> &out);
 
     // The player has the snapshot of `tick`. One that was not sent, or is older

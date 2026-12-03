@@ -31,6 +31,20 @@ A snapshot of 64 things is 1290 bytes, 20 times a second for each player. Most o
 - **With loss**, `tests/net/test_delta.cpp`: 5 seeds of 3000 steps, 30% of the messages and 30% of the acks lost, pieces moving, changing state, coming and going: every time the player used a message, what it had was exactly what the world was at that tick, and more than 500 of the messages were deltas.
 - Memory: the sender keeps 6 snapshots of at most 1280 bytes for each joined player, about 8 KB, so 10 000 players are about 80 MB. The receiver keeps 16.
 
+## Cheaper to make (2026-12-02)
+
+Implemented, tested and measured. `DeltaSender::make` sorts a number for each piece (its id and place) instead of the pieces, and `encode` puts a piece in one go instead of byte by byte. The bytes sent are the same. A snapshot given with more than 64 pieces now keeps the first 64 given, not the 64 of lowest id; the server never gives more.
+
+10 000 simulated players with 64 pieces each, one round of `make` (i5-1135G7, GCC, release, pinned, a spike outside the repository; no sending):
+
+| Pieces that move | Before | After |
+| ---: | ---: | ---: |
+| 0% | 15.9 ms | 13.5 ms |
+| 10% | 18.0 ms | 15.3 ms |
+| 100% | 23.6 ms | 18.4 ms |
+
+Not measured: ENet, a network, Clang.
+
 ## Limits
 
 - Pieces are whole (20 bytes) when they change: a piece that moves a little is sent in full. Quantizing relative positions would cut that.

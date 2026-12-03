@@ -1,5 +1,6 @@
 #include "net/protocol.hpp"
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -13,10 +14,6 @@ void put(std::vector<std::uint8_t> &out, std::uint64_t value, int bytes) {
     for (int i = 0; i < bytes; ++i) {
         out.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
     }
-}
-
-void put_float(std::vector<std::uint8_t> &out, float value) {
-    put(out, std::bit_cast<std::uint32_t>(value), 4);
 }
 
 class Reader {
@@ -97,32 +94,24 @@ void encode(const KeyEvent &message, std::vector<std::uint8_t> &out) {
     put(out, message.down ? 1 : 0, 1);
 }
 
-void encode(const Snapshot &message, std::vector<std::uint8_t> &out) {
-    out.clear();
-    put(out, static_cast<std::uint8_t>(Kind::snapshot), 1);
-    put(out, message.tick, 8);
-    const std::size_t count = std::min(message.pieces.size(), max_pieces);
-    put(out, count, 1);
-    for (std::size_t i = 0; i < count; ++i) {
-        const Piece &piece = message.pieces[i];
-        put(out, piece.id, 4);
-        put(out, piece.type, 2);
-        put(out, piece.state, 2);
-        for (const float axis : piece.position) {
-            put_float(out, axis);
-        }
-    }
-}
-
 namespace {
 
+// A piece is put in one go: it is most of what a server writes.
+template <int Bytes>
+std::uint8_t *store(std::uint8_t *to, std::uint64_t value) {
+    for (int i = 0; i < Bytes; ++i)
+        *to++ = static_cast<std::uint8_t>(value >> (8 * i));
+    return to;
+}
+
 void put_piece(std::vector<std::uint8_t> &out, const Piece &piece) {
-    put(out, piece.id, 4);
-    put(out, piece.type, 2);
-    put(out, piece.state, 2);
-    for (const float axis : piece.position) {
-        put_float(out, axis);
-    }
+    std::array<std::uint8_t, piece_size> bytes;
+    std::uint8_t *to = store<4>(bytes.data(), piece.id);
+    to = store<2>(to, piece.type);
+    to = store<2>(to, piece.state);
+    for (const float axis : piece.position)
+        to = store<4>(to, std::bit_cast<std::uint32_t>(axis));
+    out.insert(out.end(), bytes.begin(), bytes.end());
 }
 
 // False for a position no camera could use.
@@ -140,6 +129,17 @@ bool get_piece(Reader &reader, Piece &piece) {
 }
 
 } // namespace
+
+void encode(const Snapshot &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::snapshot), 1);
+    put(out, message.tick, 8);
+    const std::size_t count = std::min(message.pieces.size(), max_pieces);
+    put(out, count, 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        put_piece(out, message.pieces[i]);
+    }
+}
 
 void encode(const Delta &message, std::vector<std::uint8_t> &out) {
     out.clear();

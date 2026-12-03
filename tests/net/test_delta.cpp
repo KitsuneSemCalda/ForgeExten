@@ -297,3 +297,21 @@ TEST_CASE("with messages and acks lost, the player is never told wrong") {
         CHECK(deltas > 500); // deltas were really used
     }
 }
+
+TEST_CASE("pieces past what a snapshot holds are left out") {
+    net::Snapshot snapshot;
+    snapshot.tick = 1;
+    for (std::uint32_t i = 0; i < net::max_pieces + 6; ++i) {
+        // ids that fall, so that sorting has to move every piece
+        snapshot.pieces.push_back({1000 - i, 1, 2, {0.0f, 0.0f, 0.0f}});
+    }
+    net::DeltaSender sender;
+    std::vector<std::uint8_t> bytes;
+    CHECK_FALSE(sender.make(snapshot, bytes));
+    net::Snapshot got;
+    REQUIRE(net::decode(bytes, got));
+    REQUIRE(got.pieces.size() == net::max_pieces);
+    // the first max_pieces given, by id
+    CHECK(got.pieces.front().id == 1000 - (net::max_pieces - 1));
+    CHECK(got.pieces.back().id == 1000);
+}

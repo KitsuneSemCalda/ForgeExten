@@ -27,8 +27,18 @@ void DeltaSender::reset() {
 
 bool DeltaSender::make(const Snapshot &snapshot,
                        std::vector<std::uint8_t> &out) {
-    sorted_.assign(snapshot.pieces.begin(), snapshot.pieces.end());
-    std::ranges::sort(sorted_, by_id);
+    // by id: sorting a number for each piece moves less than sorting pieces
+    const std::size_t count = std::min(snapshot.pieces.size(), max_pieces);
+    std::array<std::uint64_t, max_pieces> order;
+    for (std::size_t i = 0; i < count; ++i) {
+        order[i] = std::uint64_t{snapshot.pieces[i].id} << 32 | i;
+    }
+    std::sort(order.begin(),
+              order.begin() + static_cast<std::ptrdiff_t>(count));
+    sorted_.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        sorted_[i] = snapshot.pieces[static_cast<std::uint32_t>(order[i])];
+    }
 
     bool as_delta = false;
     if (baseline_) {
