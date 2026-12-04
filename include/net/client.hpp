@@ -1,5 +1,6 @@
 #pragma once
 
+#include "net/delta.hpp"
 #include "net/protocol.hpp"
 #include "runtime/scenery.hpp"
 
@@ -40,6 +41,9 @@ class Client {
 
     // The newest snapshot that arrived: older ones are dropped.
     const Snapshot &snapshot() const;
+
+    // The states that arrived, for Playback to draw between.
+    const DeltaReceiver &received() const;
 
     // The layers of scenery the server told of, made from the content, with the
     // cells that changed near this player as the server last said them.

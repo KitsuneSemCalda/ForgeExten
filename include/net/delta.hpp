@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace forgeexten::net {
@@ -64,6 +65,11 @@ class DeltaReceiver {
 
     // The newest state, with its pieces by id.
     const Snapshot &state() const { return states_[newest_]; }
+
+    // Of the states held, the newest at or before `tick` and the oldest after
+    // it. When all are after it, the oldest and nothing; when none is held,
+    // nothing and nothing.
+    std::pair<const Snapshot *, const Snapshot *> around(double tick) const;
 
   private:
     void keep(std::uint64_t tick, std::vector<Piece> &&pieces);

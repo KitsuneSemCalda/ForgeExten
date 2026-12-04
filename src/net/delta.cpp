@@ -123,6 +123,30 @@ void DeltaReceiver::keep(std::uint64_t tick, std::vector<Piece> &&pieces) {
     used_ = std::min(used_ + 1, kept);
 }
 
+std::pair<const Snapshot *, const Snapshot *>
+DeltaReceiver::around(double tick) const {
+    const Snapshot *before = nullptr;
+    const Snapshot *after = nullptr;
+    const Snapshot *oldest = nullptr;
+    for (std::size_t i = 0; i < used_; ++i) {
+        const Snapshot &held = states_[i];
+        if (oldest == nullptr || held.tick < oldest->tick) {
+            oldest = &held;
+        }
+        if (static_cast<double>(held.tick) <= tick) {
+            if (before == nullptr || held.tick > before->tick) {
+                before = &held;
+            }
+        } else if (after == nullptr || held.tick < after->tick) {
+            after = &held;
+        }
+    }
+    if (before == nullptr) {
+        return {oldest, nullptr};
+    }
+    return {before, after};
+}
+
 std::optional<std::uint64_t>
 DeltaReceiver::receive(std::span<const std::uint8_t> bytes) {
     const auto kind = kind_of(bytes);

@@ -1,5 +1,6 @@
 #ifdef FORGEEXTEN_NET
 #include "net/client.hpp"
+#include "net/playback.hpp"
 #include "net/server.hpp"
 #endif
 #include "project/project.hpp"
@@ -164,6 +165,9 @@ class Display {
             radius_.push_back(model.radius);
         }
         reserve(capacity);
+#ifdef FORGEEXTEN_NET
+        drawn_.reserve(net::max_pieces);
+#endif
         instances_.reserve(render::instance_capacity(content, capacity));
         if (content.hud) {
             font_.emplace();
@@ -201,7 +205,9 @@ class Display {
         }
         views_.clear();
         std::optional<std::array<float, 3>> target;
-        for (const net::Piece &piece : client.snapshot().pieces) {
+        // a little in the past, between what the server said (ADR 0045)
+        playback_.frame(client.received(), drawn_);
+        for (const net::Piece &piece : drawn_) {
             views_.push_back({ecs::Entity{piece.id, 1}, piece.type, piece.state,
                               piece.position});
             if (piece.id == client.self() && content.camera) {
@@ -293,6 +299,10 @@ class Display {
     render::Window window_;
     render::Renderer renderer_;
     std::vector<runtime::EntityView> views_;
+#ifdef FORGEEXTEN_NET
+    net::Playback playback_;
+    std::vector<net::Piece> drawn_;
+#endif
     std::vector<render::Instance> instances_;
     std::vector<float> radius_; // per model
     render::Frame frame_;

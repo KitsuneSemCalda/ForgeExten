@@ -222,6 +222,7 @@ const std::vector<runtime::Scenery> &Client::scenery() const {
     return impl_->scenery;
 }
 const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
+const DeltaReceiver &Client::received() const { return impl_->receiver; }
 void Client::poll() { impl_->poll(); }
 
 bool Client::press(content::Key key, bool down) {
