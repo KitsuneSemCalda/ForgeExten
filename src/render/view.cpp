@@ -72,6 +72,64 @@ void layout(const content::Content &content,
     }
 }
 
+void append_scenery(const content::Content &content,
+                    std::span<const runtime::Scenery> layers,
+                    const std::optional<std::array<float, 3>> &center,
+                    float reach, std::vector<Instance> &out) {
+    std::uint64_t seen = 0;
+    std::size_t drawn = 0;
+    for (const runtime::Scenery &layer : layers) {
+        const content::SceneryType &type = content.scenery[layer.type()];
+        std::uint32_t left = 0, right = layer.columns() - 1;
+        std::uint32_t near = 0, far = layer.rows() - 1;
+        if (center) {
+            // false when nothing of the layer is that close
+            const auto narrow = [&](float from, std::uint32_t &first,
+                                    std::uint32_t &last) {
+                const float low =
+                    std::floor((from - reach) / layer.cell_size());
+                const float high =
+                    std::floor((from + reach) / layer.cell_size());
+                if (!(high >= 0.0f && low <= static_cast<float>(last))) {
+                    return false;
+                }
+                first = static_cast<std::uint32_t>(std::max(low, 0.0f));
+                last = static_cast<std::uint32_t>(
+                    std::min(high, static_cast<float>(last)));
+                return true;
+            };
+            if (!narrow((*center)[0] - layer.layer().x, left, right) ||
+                !narrow((*center)[2] - layer.layer().z, near, far)) {
+                continue;
+            }
+        }
+        // types of scenery take their colors after those of the entities
+        const std::array<float, 3> color =
+            type.look
+                ? std::array<float, 3>{1.0f, 1.0f, 1.0f}
+                : hue(static_cast<std::uint32_t>(content.entities.size()) +
+                      layer.type());
+        for (std::uint32_t row = near; row <= far; ++row) {
+            for (std::uint32_t column = left; column <= right; ++column) {
+                if (seen++ == max_scenery_cells_seen ||
+                    drawn == max_scenery_pieces) {
+                    return;
+                }
+                const std::uint32_t cell = row * layer.columns() + column;
+                if (!layer.has(cell)) {
+                    continue;
+                }
+                const std::array<float, 2> at = layer.position(cell);
+                out.push_back({{at[0], layer.layer().y, at[1]},
+                               type.look ? 1.0f : 2.0f * type.radius,
+                               {color[0], color[1], color[2], 1.0f},
+                               type.look ? *type.look + 1 : 0});
+                ++drawn;
+            }
+        }
+    }
+}
+
 Frame around(const std::array<float, 3> &center, float range) {
     Frame frame;
     frame.low = {center[0] - range, center[1] - 1.0f, center[2] - range};

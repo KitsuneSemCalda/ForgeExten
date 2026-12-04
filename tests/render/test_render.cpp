@@ -413,3 +413,54 @@ TEST_CASE("text past the limit is cut and does not break the frame") {
                           text));
     CHECK(renderer.validation_messages() == 0);
 }
+
+TEST_CASE("scenery is drawn near the camera, where its pieces are") {
+    const std::string source = R"(
+        register.scenery("t:stone", { radius = 0.25, cell = 2 })
+        register.scene("t:s", { scenery = {
+            { type = "t:stone", x = 0, y = 3, z = 0, width = 40, depth = 40,
+              density = 1 },
+        } })
+    )";
+    runtime::Game game(script::load_script(source), 4);
+    game.load(0);
+    std::vector<render::Instance> out;
+    const auto draw = [&](std::optional<std::array<float, 3>> center,
+                          float reach) {
+        out.clear();
+        render::append_scenery(game.content(), game.scenery(), center, reach,
+                               out);
+        return out.size();
+    };
+    const runtime::Scenery &layer = game.scenery()[0];
+    CHECK(draw(std::nullopt, 0.0f) == 400);
+    CHECK(out[0].position[0] == layer.position(0)[0]);
+    CHECK(out[0].position[1] == 3.0f);
+    CHECK(out[0].position[2] == layer.position(0)[1]);
+    CHECK(out[0].size == 0.5f);
+    CHECK(out[0].model == 0);
+    // cells 4 to 6 along each side
+    CHECK(draw(std::array{11.0f, 0.0f, 11.0f}, 2.0f) == 9);
+    for (const render::Instance &instance : out) {
+        CHECK(instance.position[0] > 8.0f);
+        CHECK(instance.position[0] < 14.0f);
+    }
+    CHECK(draw(std::array{0.0f, 0.0f, 0.0f}, 3.0f) == 4); // a corner
+    CHECK(draw(std::array{-100.0f, 0.0f, 5.0f}, 3.0f) == 0);
+    CHECK(draw(std::array{500.0f, 0.0f, 500.0f}, 3.0f) == 0);
+}
+
+TEST_CASE("scenery past what is drawn at once is left out") {
+    const std::string source = R"(
+        register.scenery("t:stone", { cell = 1 })
+        register.scene("t:s", { scenery = {
+            { type = "t:stone", width = 300, depth = 300, density = 1 },
+        } })
+    )";
+    runtime::Game game(script::load_script(source), 4);
+    game.load(0);
+    std::vector<render::Instance> out;
+    render::append_scenery(game.content(), game.scenery(), std::nullopt, 0.0f,
+                           out);
+    CHECK(out.size() == render::max_scenery_pieces);
+}

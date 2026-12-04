@@ -1,7 +1,7 @@
 # 0043. Scenery as bits
 
 - Date: 2026-12-03
-- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). The user approved the design of A; its first stage, A1 (content, runtime, save), is implemented, tested and measured. A2 (drawing) and A3 (network) are not.
+- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). The user approved the design of A; its first stage, A1 (content, runtime, save), is implemented, tested and measured. A2 (drawing) is implemented and tested. A3 (network) is not.
 - Part of [ADR 0041](0041-continuous-floors.md).
 
 ## Context
@@ -64,6 +64,12 @@ Measured (same machine and load as above, one run), a million pieces on 2 m cell
 A save took 18 and 29 ms, nearly all of it for the movers' own bytes.
 
 Tested in `tests/runtime/test_scenery.cpp`: same seed same layer, each piece inside its cell, pushing, turning, settling and destroying, a save restored and cut at every length, and the boot errors. Not tested: scenery with zones or a server.
+
+## A2, as built
+
+`render::append_scenery` adds to what the window draws the pieces within twice the camera's range in x and z, or, without a camera, from the start of each layer, which then widens the frame. A piece is its model, or a cube as wide as the piece. At most 65 536 pieces and 4 194 304 cells looked at, each frame; past that the rest is left out, by rows, which would show as a cut edge. Without a window nothing changes.
+
+Seen once in an offscreen picture of a 40 m layer. Not checked: a real window, a layer much larger than the view (whether twice the range covers all that is on screen), the time a frame takes with tens of thousands of pieces.
 
 ## Design of A
 

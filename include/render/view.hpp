@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -47,6 +48,20 @@ std::uint32_t grid_columns(std::uint32_t cells);
 void layout(const content::Content &content,
             std::span<const runtime::EntityView> entities,
             std::uint32_t columns, std::vector<Instance> &out);
+
+// The most pieces of scenery drawn at once, and the most cells looked at to
+// find them.
+constexpr std::size_t max_scenery_pieces = 1u << 16;
+constexpr std::uint64_t max_scenery_cells_seen = 1u << 22;
+
+// Appends the pieces of scenery within `reach` meters of `center` in x and z,
+// or, without a center, from the start of each layer. A piece is its model, or
+// a cube as wide as the piece, colored by its type. Stops at the limits above.
+// Allocates only if `out` lacks room.
+void append_scenery(const content::Content &content,
+                    std::span<const runtime::Scenery> layers,
+                    const std::optional<std::array<float, 3>> &center,
+                    float reach, std::vector<Instance> &out);
 
 // A fixed direction of view, from above and in front, far enough to see all of
 // `frame`. `aspect` is width divided by height.

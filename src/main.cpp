@@ -163,6 +163,9 @@ class Display {
             radius_.push_back(model.radius);
         }
         reserve(capacity);
+        if (!content.scenery.empty()) {
+            instances_.reserve(capacity + render::max_scenery_pieces);
+        }
         if (content.hud) {
             font_.emplace();
             renderer_.use_font(*font_);
@@ -183,7 +186,7 @@ class Display {
         reserve(capacity); // does nothing unless the world has grown
         game.snapshot(views_);
         write_hud(game);
-        return present(game.content(), game.camera_target());
+        return present(game.content(), game.camera_target(), game.scenery());
     }
 
 #ifdef FORGEEXTEN_NET
@@ -207,22 +210,29 @@ class Display {
             }
         }
         text_.clear();
-        return present(content, target);
+        // a server does not tell its clients of the scenery yet (ADR 0043)
+        return present(content, target, {});
     }
 #endif
 
     bool failed() const { return failed_; }
 
   private:
-    // Draws views_, with the camera at `target` if there is one.
+    // Draws views_ and the scenery, with the camera at `target` if there is
+    // one.
     bool present(const content::Content &content,
-                 const std::optional<std::array<float, 3>> &target) {
+                 const std::optional<std::array<float, 3>> &target,
+                 std::span<const runtime::Scenery> scenery) {
         // the grid only widens, when entities reach an index never used
         for (const runtime::EntityView &view : views_) {
             cells_ = std::max(cells_, view.entity.index + 1);
         }
         const std::uint32_t columns = render::grid_columns(cells_);
         render::layout(content, views_, columns, instances_);
+        // a wide window shows more than the range to the sides
+        render::append_scenery(content, scenery, target,
+                               target ? 2.0f * content.camera->range : 0.0f,
+                               instances_);
         if (target) {
             // the camera of the content goes where its entity goes
             frame_ = render::around(*target, content.camera->range);
