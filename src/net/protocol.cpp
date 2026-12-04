@@ -60,7 +60,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::chunk)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::cells)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -349,6 +349,52 @@ void encode(const Chunk &message, std::vector<std::uint8_t> &out) {
     for (const std::uint64_t word : message.bits) {
         put(out, word, 8);
     }
+}
+
+void encode(const Cells &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::cells), 1);
+    put(out, message.scene, 2);
+    put(out, message.index, 2);
+    put(out, message.chunk, 4);
+    const std::size_t count =
+        std::min<std::size_t>(message.count, content::chunk_changes);
+    put(out, count, 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        put(out, message.changes[i], 2);
+    }
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Cells &out) {
+    // the kind, the layer, the chunk and the count come first
+    constexpr std::size_t head = 1 + 2 + 2 + 4 + 1;
+    if (bytes.size() < head ||
+        bytes[0] != static_cast<std::uint8_t>(Kind::cells)) {
+        return false;
+    }
+    const std::size_t count = bytes[head - 1];
+    if (count == 0 || count > content::chunk_changes ||
+        bytes.size() != head + count * 2) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(1);
+    Cells result;
+    result.scene = static_cast<std::uint16_t>(reader.get(2));
+    result.index = static_cast<std::uint16_t>(reader.get(2));
+    result.chunk = static_cast<std::uint32_t>(reader.get(4));
+    result.count = static_cast<std::uint8_t>(reader.get(1));
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto change = static_cast<std::uint16_t>(reader.get(2));
+        // only a cell of a chunk and whether it has a piece
+        if ((change & ~content::change_has_piece) >=
+            content::chunk_side * content::chunk_side) {
+            return false;
+        }
+        result.changes[i] = change;
+    }
+    out = result;
+    return true;
 }
 
 bool decode(std::span<const std::uint8_t> bytes, Layer &out) {

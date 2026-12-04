@@ -75,7 +75,7 @@ Seen once in an offscreen picture of a 40 m layer. Not checked: a real window, a
 
 Protocol version 3, two reliable messages from the server: `layer` (scene and index: it is in the world) and `chunk` (scene, index, chunk and 1024 bits, 137 bytes). A layer is cut in chunks of 32 by 32 cells. Each chunk counts the changes of its cells; one that never changed is never sent. At each turn of a player the server sends at most 8 chunks near it (within the interest radius) whose count it was not told, after looking at no more than 4096. The client makes the layers from its own content and draws them.
 
-A whole chunk is sent for one changed cell, instead of a list of cells: it is one message of fixed size, right to send again, and needs no history per player. The server remembers 256 changed chunks per player, reserved at boot (about 3 KB a place). More than 256 changed chunks near one player would be sent over and over, 8 a turn: many layers or very small cells could get there.
+At this stage a whole chunk was sent for one changed cell; see "Only the changed cells" below. The server remembers 256 changed chunks per player, reserved at boot (about 3 KB a place). More than 256 changed chunks near one player would be sent over and over, 8 a turn: many layers or very small cells could get there.
 
 Tested in `tests/net/test_scenery_net.cpp` over loopback: the messages and every truncation, chunks at the edge of a layer, a client near, one that joins later, and one that walks to a far change. Not tested: a real network, zones.
 
@@ -92,12 +92,40 @@ Tested in `tests/net/test_scenery_net.cpp` over loopback: the messages and every
 | 2000 | cut | 5.3 to 5.4 | 12.7 to 12.8 | 20.6 to 20.9 | 48 | 61 000 | 8.3 MB/s |
 
 - A layer that does not change costs the server about 1 ms of looking, by 28 500 moving bodies, and no traffic.
-- **Whole chunks are expensive when cells change often.** With 1000 players there were about 400 changes of cells a second and 21 000 chunks sent: their payload (2.9 MB/s) is more than that of all snapshots (2.1 MB/s). Headers and the acknowledgements of reliable packets are not counted.
-- **2000 players no longer fit** with this much felling: 48 ticks a second.
+- **Whole chunks were expensive when cells change often.** With 1000 players there were about 400 changes of cells a second and 21 000 chunks sent: their payload (2.9 MB/s) is more than that of all snapshots (2.1 MB/s). Headers and the acknowledgements of reliable packets are not counted.
+- **2000 players no longer fit** with this much felling: 48 ticks a second. The first reading, that sending the chunks was the cause, was wrong: see below.
 
 `cut` also adds a body to every player and the entities of the felled trees, so its whole difference is not the telling of chunks; how much is was not separated. The load is heavy on purpose: half of the players felling trees without stopping.
 
-What could lower it, none of it tried: sending a chunk to a player at most once a second (no format change); sending the cells that changed (a new message and a history per chunk); chunks of 16 by 16.
+## Only the changed cells
+
+The user chose this over two others, after a prototype of each in a copy (2000 players, mode `cut`, two runs; bytes of all that ENet sent, on loopback):
+
+| variant | all traffic | ticks/s |
+| --- | ---: | ---: |
+| whole chunk, as above | 14.5 MB/s | 42 to 45 |
+| a chunk to a player at most once a second | 7.2 MB/s | 55 to 57 |
+| only the changed cells | 6.9 MB/s | 53 to 54 |
+| no chunk sent, but still read | 5.3 MB/s | 44 to 48 |
+
+Not sending did not give the ticks back; not reading did. The cost was `read_chunk`, which tested the 1024 cells one at a time, more than the sending.
+
+**Decision (implemented, tested, measured).** Protocol version 4. A message `cells`: scene, index, chunk, a count from 1 to 8 and that many 16-bit changes (the cell in the chunk, and a bit for whether it has a piece): 10 + 2n bytes. `Scenery` keeps, for each chunk, the cells of its last 8 changes: 16 bytes beside 128 of bits, reserved with the layer, and no history per player. A player that was told of a chunk and missed at most 8 changes gets those cells; otherwise the whole chunk. `read_chunk` copies a row of 32 cells at a time. `Server::Stats::chunk_bytes` was added.
+
+Measured with the implementation, same load:
+
+| players | chunk messages a second | their payload | before | ticks/s |
+| ---: | ---: | ---: | ---: | --- |
+| 1000 | 21 000 | 0.27 MB/s | 2.9 MB/s | 60 (two runs) |
+| 2000 | 59 000 to 75 000 | 0.75 to 0.96 MB/s | 8.3 MB/s | 46, 57, 58, 58, 60, 60 (six runs) |
+
+With 2000 players the mean tick is 16 to 22 ms against a budget of 16.7: **still at the edge**, with about half of the ticks over it in the better runs, and the spread between runs is large. Without scenery it is 13 to 14 ms. How much of the difference is the bodies and stumps of the mode `cut` was not separated.
+
+Alternatives: the limit of once a second, which needs no new format and could be added on top; chunks of 16 by 16, not measured. Minecraft also has a message of changed blocks apart from the one with a whole chunk ([azalea, a reimplementation](https://azalea.matdoes.dev/src/azalea_protocol/packets/game/c_section_blocks_update.rs.html), read as a search summary).
+
+The messages are counted, not their ENet headers (6 bytes a reliable message, 8 an acknowledgement).
+
+**Revisit when** many changes of one chunk between two turns of a player become common (more than 8 sends it whole), or the traffic of scenery is again a large part of the whole.
 
 ## Design of A
 

@@ -64,7 +64,15 @@ struct Client::Impl {
     void on_scenery(std::span<const std::uint8_t> message) {
         Layer told;
         Chunk chunk;
-        if (decode(message, told)) {
+        Cells cells;
+        if (decode(message, cells)) {
+            runtime::Scenery *layer = find_layer(cells.scene, cells.index);
+            if (layer != nullptr && cells.chunk < layer->chunks()) {
+                for (std::uint8_t i = 0; i < cells.count; ++i) {
+                    layer->apply_change(cells.chunk, cells.changes[i]);
+                }
+            }
+        } else if (decode(message, told)) {
             if (told.scene < layers.size() &&
                 told.index < layers[told.scene].size() &&
                 find_layer(told.scene, told.index) == nullptr) {
@@ -125,6 +133,7 @@ struct Client::Impl {
             break;
         case Kind::layer:
         case Kind::chunk:
+        case Kind::cells:
             if (state == State::joined) {
                 on_scenery(message);
             }

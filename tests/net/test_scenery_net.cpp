@@ -121,6 +121,83 @@ TEST_CASE("layers and chunks come back the way they went, and only whole") {
     }
 }
 
+TEST_CASE("changed cells come back the way they went, and only whole") {
+    net::Cells sent{1, 2, 7, 3, {}};
+    sent.changes = {5, 1023, content::change_has_piece | 40};
+    std::vector<std::uint8_t> bytes;
+    net::encode(sent, bytes);
+    CHECK(bytes.size() == 16);
+    CHECK(net::kind_of(bytes) == net::Kind::cells);
+    net::Cells got;
+    REQUIRE(net::decode(bytes, got));
+    CHECK(got.scene == 1);
+    CHECK(got.index == 2);
+    CHECK(got.chunk == 7);
+    CHECK(got.count == 3);
+    CHECK(got.changes == sent.changes);
+    for (std::size_t size = 0; size < bytes.size(); ++size) {
+        CHECK_FALSE(net::decode({bytes.data(), size}, got));
+    }
+    // no cell past a chunk, no count of 0 or past the most
+    std::vector<std::uint8_t> bad = bytes;
+    bad[11] = 0x04; // the first change becomes cell 1029
+    CHECK_FALSE(net::decode(bad, got));
+    bad.assign(bytes.begin(), bytes.begin() + 10);
+    bad[9] = 0;
+    CHECK_FALSE(net::decode(bad, got));
+    bad.resize(10 + 2 * 9, 0);
+    bad[9] = 9;
+    CHECK_FALSE(net::decode(bad, got));
+    CHECK(got.count == 3); // a refusal leaves it as it was
+}
+
+TEST_CASE("the last changes of a chunk are kept, and no more") {
+    const content::Content content = script::load_script(forest);
+    content::SceneryLayer odd = content.scenes[0].scenery[0];
+    odd.width = 276; // 69 cells: rows that cross words, and a narrow chunk
+    odd.depth = 160;
+    runtime::Scenery layer(content.scenery[0], odd, 0, 0);
+    runtime::Scenery copy(content.scenery[0], odd, 0, 0);
+    CHECK(layer.chunks() == 6);
+    // read whole, a chunk says what each of its cells says
+    for (std::uint32_t chunk = 0; chunk < layer.chunks(); ++chunk) {
+        content::ChunkBits bits;
+        layer.read_chunk(chunk, bits);
+        const std::uint32_t column = chunk % 3 * 32, row = chunk / 3 * 32;
+        for (std::uint32_t at = 0; at < 1024; ++at) {
+            const std::uint32_t c = column + at % 32, r = row + at / 32;
+            const bool piece = c < 69 && r < 40 && layer.has(r * 69 + c);
+            REQUIRE(((bits[at / 64] >> (at % 64)) & 1u) == (piece ? 1u : 0u));
+        }
+    }
+    content::ChunkChanges changes{};
+    CHECK(layer.changes_since(1, 0, changes) == 0); // nothing yet
+    std::uint32_t told = 0;
+    // chunk 1 starts at column 32; change its cells again and again
+    for (std::uint32_t round = 0; round < 30; ++round) {
+        const std::uint32_t many = round % content::chunk_changes + 1;
+        for (std::uint32_t i = 0; i < many; ++i) {
+            const std::uint32_t cell = (round + i) % 5 * 69 + 32 + i;
+            layer.set(cell, !layer.has(cell));
+        }
+        REQUIRE(layer.changes_since(1, told, changes) == many);
+        for (std::uint32_t i = 0; i < many; ++i) {
+            copy.apply_change(1, changes[i]);
+        }
+        told = layer.version(1);
+        for (std::uint32_t cell = 0; cell < layer.cells(); ++cell) {
+            REQUIRE(copy.has(cell) == layer.has(cell));
+        }
+    }
+    CHECK(layer.changes_since(1, told, changes) == 0);
+    CHECK(layer.changes_since(1, told - 8, changes) == 8);
+    CHECK(layer.changes_since(1, told - 9, changes) == 0);
+    // a change outside the layer does nothing: chunk 2 has 5 columns
+    const std::uint32_t before = copy.version(2);
+    copy.apply_change(2, content::change_has_piece | 31);
+    CHECK(copy.version(2) == before);
+}
+
 TEST_CASE("a chunk is read and written whole, even at the edge of a layer") {
     const content::Content content = script::load_script(forest);
     content::SceneryLayer odd = content.scenes[0].scenery[0];
@@ -157,6 +234,7 @@ TEST_CASE("a client makes the layers of its content and hears of what changed "
     CHECK(sees(early, far)); // too far to be told
     // the changed chunk once, however many turns have passed
     CHECK(world.server.stats().chunks == 1);
+    CHECK(world.server.stats().chunk_bytes == 137); // all of it, the first time
     const runtime::Scenery &layer = world.game.scenery()[0];
     for (std::uint32_t cell = 0; cell < layer.cells(); ++cell) {
         if (cell != far) {
@@ -169,6 +247,15 @@ TEST_CASE("a client makes the layers of its content and hears of what changed "
     REQUIRE(world.until({&early, &late}, [&] {
         return !late.scenery().empty() && !sees(late, near);
     }));
+
+    // one more change of a chunk it knows is told as that cell alone
+    const auto told = world.server.stats();
+    const std::uint32_t again = world.chop_near(0.0f);
+    REQUIRE(world.until({&early, &late}, [&] {
+        return !sees(early, again) && !sees(late, again);
+    }));
+    CHECK(world.server.stats().chunks == told.chunks + 2);
+    CHECK(world.server.stats().chunk_bytes == told.chunk_bytes + 2 * 12);
 
     // going there, the player is told
     const auto player = world.game.world().find(early.self());

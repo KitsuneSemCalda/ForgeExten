@@ -231,6 +231,11 @@ constexpr std::uint64_t max_scenery_cells = std::uint64_t{1} << 30;
 // its clients: one bit a cell, by rows.
 constexpr std::uint32_t chunk_side = 32;
 using ChunkBits = std::array<std::uint64_t, chunk_side * chunk_side / 64>;
+// The last changes of a chunk that can be told one by one. A change is the cell
+// in the chunk, by rows, and this bit when the cell has a piece.
+constexpr std::uint32_t chunk_changes = 8;
+using ChunkChanges = std::array<std::uint16_t, chunk_changes>;
+constexpr std::uint16_t change_has_piece = 0x8000;
 
 // How many cells of `cell` meters cover `length` meters.
 inline std::uint32_t cells_along(float length, float cell) {

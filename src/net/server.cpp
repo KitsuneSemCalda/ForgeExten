@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <unordered_map>
@@ -415,10 +416,13 @@ struct Server::Impl {
                         player.seen, [&](const Player::Seen &one) {
                             return one.layer == l && one.chunk == chunk;
                         });
+                    // what it was told before, if it was
+                    std::optional<std::uint32_t> since;
                     if (found != player.seen.end()) {
                         if (found->version == version) {
                             continue;
                         }
+                        since = found->version;
                         found->version = version;
                     } else if (player.seen.size() < chunks_remembered) {
                         player.seen.push_back({l, chunk, version});
@@ -426,12 +430,8 @@ struct Server::Impl {
                         player.seen[player.oldest] = {l, chunk, version};
                         player.oldest = (player.oldest + 1) % chunks_remembered;
                     }
-                    Chunk message{static_cast<std::uint16_t>(layer.scene()),
-                                  static_cast<std::uint16_t>(layer.index()),
-                                  chunk,
-                                  {}};
-                    layer.read_chunk(chunk, message.bits);
-                    encode(message, bytes);
+                    tell_chunk(layer, chunk, since);
+                    stats.chunk_bytes += bytes.size();
                     send(&host->peers[p], reliable_channel,
                          ENET_PACKET_FLAG_RELIABLE);
                     ++stats.chunks;
@@ -439,6 +439,26 @@ struct Server::Impl {
                 }
             }
         }
+    }
+
+    // Writes to `bytes` what changed in a chunk since the version `since`, or
+    // all of it: to one that never heard of it, or that missed too much.
+    void tell_chunk(const runtime::Scenery &layer, std::uint32_t chunk,
+                    std::optional<std::uint32_t> since) {
+        const auto scene = static_cast<std::uint16_t>(layer.scene());
+        const auto index = static_cast<std::uint16_t>(layer.index());
+        if (since) {
+            Cells cells{scene, index, chunk, 0, {}};
+            cells.count = static_cast<std::uint8_t>(
+                layer.changes_since(chunk, *since, cells.changes));
+            if (cells.count > 0) {
+                encode(cells, bytes);
+                return;
+            }
+        }
+        Chunk whole{scene, index, chunk, {}};
+        layer.read_chunk(chunk, whole.bits);
+        encode(whole, bytes);
     }
 
     // What was seen at the last look() is told to the player of peer `p`. A

@@ -353,11 +353,11 @@ int main(int argc, char **argv) {
                 changed += layer.version(chunk);
             }
         }
-        // 137 bytes each: the kind, where it is and 1024 bits
+        const auto bytes = after.chunk_bytes - before.chunk_bytes;
         spdlog::info("scenery {}: {} changes of cells since the start, {:.0f} "
-                     "chunks/s sent, {:.2f} MB/s",
+                     "chunk messages/s, {:.2f} MB/s",
                      scenery, changed, static_cast<double>(chunks) / seconds,
-                     static_cast<double>(chunks) * 137 / seconds / 1e6);
+                     static_cast<double>(bytes) / seconds / 1e6);
     }
     return 0;
 }

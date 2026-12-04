@@ -42,6 +42,14 @@ class Scenery {
     std::uint32_t version(std::uint32_t chunk) const {
         return versions_[chunk];
     }
+    // The cells that changed after the version `since` of a chunk, as they are
+    // now, one for each change. Returns how many, or 0 when there is none or
+    // there are more than content::chunk_changes.
+    std::uint32_t changes_since(std::uint32_t chunk, std::uint32_t since,
+                                content::ChunkChanges &out) const;
+    // One change as changes_since() gives it. Outside the layer, nothing.
+    void apply_change(std::uint32_t chunk, std::uint16_t change);
+
     // The cells of a chunk as bits. Writing leaves out those past the layer.
     void read_chunk(std::uint32_t chunk, content::ChunkBits &bits) const;
     void write_chunk(std::uint32_t chunk, const content::ChunkBits &bits);
@@ -58,6 +66,9 @@ class Scenery {
     std::uint64_t threshold_;
     std::vector<std::uint64_t> bits_;
     std::vector<std::uint32_t> versions_; // per chunk
+    // per chunk, content::chunk_changes cells: the one that made version v is
+    // at (v - 1) % chunk_changes
+    std::vector<std::uint16_t> recent_;
 };
 
 } // namespace forgeexten::runtime
