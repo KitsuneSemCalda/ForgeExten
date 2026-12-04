@@ -54,6 +54,11 @@ void layout(const content::Content &content,
 constexpr std::size_t max_scenery_pieces = 1u << 16;
 constexpr std::uint64_t max_scenery_cells_seen = 1u << 22;
 
+// The room to reserve at boot for what is drawn at once: `entities` things,
+// and the scenery if the content has any.
+std::uint32_t instance_capacity(const content::Content &content,
+                                std::uint32_t entities);
+
 // Appends the pieces of scenery within `reach` meters of `center` in x and z,
 // or, without a center, from the start of each layer. A piece is its model, or
 // a cube as wide as the piece, colored by its type. Stops at the limits above.

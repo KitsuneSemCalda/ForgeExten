@@ -23,7 +23,7 @@ Without `--ticks` the world never stops (60 ticks per second); as an agent alway
 ## Warnings while running
 
 - `entity capacity N exceeded, growing to M`: more entities than the room made at boot.
-- `instance capacity N exceeded, growing to M`: a window has more things to draw than the room it had. With scenery this can show once or twice without anything being wrong.
+- `instance capacity N exceeded, growing to M`: a window has more things to draw than the room it had.
 - `too many bodies close together`, `too many fixed bodies close together`, `too much scenery close to the bodies`: a crowd past the limits of a tick; some touches or pushes are lost. Spread them out, or give scenery a larger `cell`.
 - `cannot write ...` / `cannot read ...`: the file of `--save` or `--load`.
 - `lost the server` (`join`): the connection ended.

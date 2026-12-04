@@ -157,15 +157,14 @@ class Display {
     Display(const content::Content &content, std::uint32_t capacity,
             std::span<const render::Model> models, bool validate)
         : window_("ForgeExten", {1280, 720}),
-          renderer_(window_, capacity, validate, models) {
+          renderer_(window_, render::instance_capacity(content, capacity),
+                    validate, models) {
         radius_.push_back(render::cube_model().radius);
         for (const render::Model &model : models) {
             radius_.push_back(model.radius);
         }
         reserve(capacity);
-        if (!content.scenery.empty()) {
-            instances_.reserve(capacity + render::max_scenery_pieces);
-        }
+        instances_.reserve(render::instance_capacity(content, capacity));
         if (content.hud) {
             font_.emplace();
             renderer_.use_font(*font_);
@@ -210,9 +209,6 @@ class Display {
             }
         }
         text_.clear();
-        if (!content.scenery.empty()) {
-            instances_.reserve(views_.size() + render::max_scenery_pieces);
-        }
         return present(content, target, client.scenery());
     }
 #endif

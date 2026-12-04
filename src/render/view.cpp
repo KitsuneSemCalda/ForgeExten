@@ -72,6 +72,13 @@ void layout(const content::Content &content,
     }
 }
 
+std::uint32_t instance_capacity(const content::Content &content,
+                                std::uint32_t entities) {
+    return content.scenery.empty()
+               ? entities
+               : entities + static_cast<std::uint32_t>(max_scenery_pieces);
+}
+
 void append_scenery(const content::Content &content,
                     std::span<const runtime::Scenery> layers,
                     const std::optional<std::array<float, 3>> &center,

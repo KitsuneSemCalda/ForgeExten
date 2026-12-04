@@ -464,3 +464,25 @@ TEST_CASE("scenery past what is drawn at once is left out") {
                            out);
     CHECK(out.size() == render::max_scenery_pieces);
 }
+
+TEST_CASE("room for what is drawn is known at boot, scenery included") {
+    CHECK(render::instance_capacity(two_types(), 64) == 64);
+    const content::Content content = script::load_script(R"(
+        register.scenery("t:stone", { cell = 1 })
+        register.scene("t:s", { scenery = {
+            { type = "t:stone", width = 300, depth = 300, density = 1 },
+        } })
+    )");
+    const std::uint32_t room = render::instance_capacity(content, 64);
+    CHECK(room == 64 + render::max_scenery_pieces);
+    // as much scenery as is ever appended fits, with the entities
+    runtime::Game game(content, 4);
+    game.load(0);
+    std::vector<render::Instance> out(64);
+    out.reserve(room);
+    const auto *data = out.data();
+    render::append_scenery(game.content(), game.scenery(), std::nullopt, 0.0f,
+                           out);
+    CHECK(out.size() == room);
+    CHECK(out.data() == data);
+}
