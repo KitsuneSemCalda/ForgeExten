@@ -43,6 +43,28 @@ A fixed body costs every tick because `resolve_bodies` puts every body in the gr
 - One piece for each cell of a layer, at its middle, with an offset taken from the cell's number so that it does not look like a grid.
 - Rules and events that reach every entity do not reach scenery.
 
+## Design of A (planned, waiting for approval)
+
+**Content.** A scenery type (look, radius, cell size, solid) and, in a scene, layers of it over a rectangle with a density and a seed.
+
+**Where a piece is.** Cell (cx, cz) holds one when an integer hash of (seed, cx, cz) is under the density. Its offset in the cell comes from the same hash. Integers only, so that every process and client makes the same layer without sending it. At boot each layer becomes one bit for each cell.
+
+**Collision.** Each moving body looks at the cells of each layer around it. A solid piece pushes it and is never pushed.
+
+**Becoming an entity.** Only when the content has a contact between the type of the mover and the scenery type: the bit is cleared and the entity named by `becomes` is created at the end of the tick (as every creation, [ADR 0011](0011-endless-world.md)), so the contact is told from the next tick on, with an id, as between any two bodies. Without such a contact the piece only pushes.
+
+**Going back.** A state of that entity may say `settle = true`: the entity goes and its cell gets the bit again. `destroy` leaves the cell empty. The entity keeps its cell in a hidden component.
+
+**Save and zones.** Only the cells that differ from what the seed makes are saved. The save format gets a new version, and the fingerprint of the content covers scenery.
+
+**Network.** The client makes the same layers. The server tells which cells changed, near the player, in a new reliable message: a new protocol version.
+
+**Drawing.** Only the cells near the camera, as instances of the look.
+
+**Limits.** One piece for each cell of a layer. Scenery cannot be aimed at or reached by events before it is an entity. A mover that grazes a forest which has a contact with it turns every tree it touches into an entity. No terrain: a layer has one height.
+
+**Order of work**, each with tests: A1 content, runtime and save; A2 drawing; A3 network.
+
 ## Others
 
 Minecraft keeps blocks as indices into a palette, packed in bits, and the blocks that need data of their own as separate block entities ([community description of the format](https://team-lodestone.github.io/Documentation/Java/Anvil_Docs/1.18+/Chunk_Format.html), read as a search summary). Unreal users turn instances of foliage into actors when a player interacts ([forum](https://forums.unrealengine.com/t/interact-with-foliage-at-run-time-cut-down-trees-remove-foliage-etc/34830), read as a search summary, not official documentation).
