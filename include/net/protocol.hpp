@@ -13,7 +13,7 @@
 
 namespace forgeexten::net {
 
-constexpr std::uint8_t protocol_version = 5;
+constexpr std::uint8_t protocol_version = 6;
 
 // The most things one snapshot tells about, so that it fits in one packet.
 constexpr std::size_t max_pieces = 64;
@@ -37,6 +37,7 @@ enum class Kind : std::uint8_t {
     chunk = 14, // and these cells of it are now like this
     cells = 15, // or only these few cells changed
     hud = 16,   // server to client: what the hud shows now
+    news = 17,  // server to client: something to say happened
 };
 
 enum class Refusal : std::uint8_t {
@@ -151,6 +152,16 @@ struct HudValues {
     std::array<float, content::max_hud_values> values{};
 };
 
+// An entity of `type` emitted an event that has the message `message` of the
+// content, at `tick`, with the values its fields had.
+struct News {
+    std::uint16_t message = 0; // index into Content::messages
+    std::uint16_t type = 0;    // index into Content::entities
+    std::uint64_t tick = 0;
+    std::uint8_t count = 0;
+    std::array<float, content::max_message_fields> values{};
+};
+
 // The newest snapshot or delta that the client could use, by its tick.
 struct Ack {
     std::uint64_t tick = 0;
@@ -177,6 +188,7 @@ void encode(const Layer &message, std::vector<std::uint8_t> &out);
 void encode(const Chunk &message, std::vector<std::uint8_t> &out);
 void encode(const Cells &message, std::vector<std::uint8_t> &out);
 void encode(const HudValues &message, std::vector<std::uint8_t> &out);
+void encode(const News &message, std::vector<std::uint8_t> &out);
 
 bool decode(std::span<const std::uint8_t> bytes, Hello &out);
 bool decode(std::span<const std::uint8_t> bytes, Welcome &out);
@@ -195,5 +207,6 @@ bool decode(std::span<const std::uint8_t> bytes, Layer &out);
 bool decode(std::span<const std::uint8_t> bytes, Chunk &out);
 bool decode(std::span<const std::uint8_t> bytes, Cells &out);
 bool decode(std::span<const std::uint8_t> bytes, HudValues &out);
+bool decode(std::span<const std::uint8_t> bytes, News &out);
 
 } // namespace forgeexten::net

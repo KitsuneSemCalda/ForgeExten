@@ -75,6 +75,7 @@ class Server {
         std::uint64_t chunks = 0; // messages: whole or only the changed cells
         std::uint64_t chunk_bytes = 0;
         std::uint64_t huds = 0; // messages
+        std::uint64_t news = 0; // messages
         std::uint64_t handed_out = 0;
         std::uint64_t handed_in = 0;
     };

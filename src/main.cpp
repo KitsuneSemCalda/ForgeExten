@@ -2,6 +2,7 @@
 #include "net/client.hpp"
 #include "net/playback.hpp"
 #include "net/server.hpp"
+#include "render/feed.hpp"
 #endif
 #include "project/project.hpp"
 #include "render/font.hpp"
@@ -84,16 +85,22 @@ void log_state(runtime::Game &game, ecs::Entity entity, std::string_view name) {
 }
 
 // "tick N (date): line". The date is the world's, or the time run so far.
+// When a tick was, by the calendar of the content or the time run.
+void write_when(const content::Content &content, std::uint64_t tick,
+                fmt::memory_buffer &out) {
+    if (content.calendar) {
+        runtime::write_date(*content.calendar, tick, out);
+    } else {
+        const runtime::WorldTime time = runtime::world_time(tick);
+        fmt::format_to(std::back_inserter(out), "{:02}:{:02}", time.minutes,
+                       time.seconds);
+    }
+}
+
 void log_told(const content::Content &content, std::uint64_t tick,
               std::string_view line) {
     fmt::memory_buffer date;
-    if (content.calendar) {
-        runtime::write_date(*content.calendar, tick, date);
-    } else {
-        const runtime::WorldTime time = runtime::world_time(tick);
-        fmt::format_to(std::back_inserter(date), "{:02}:{:02}", time.minutes,
-                       time.seconds);
-    }
+    write_when(content, tick, date);
     spdlog::info("tick {} ({}): {}", tick, view(date), line);
 }
 
@@ -170,7 +177,7 @@ class Display {
         drawn_.reserve(net::max_pieces);
 #endif
         instances_.reserve(render::instance_capacity(content, capacity));
-        if (content.hud) {
+        if (content.hud || !content.messages.empty()) {
             font_.emplace();
             renderer_.use_font(*font_);
             text_.reserve(render::Renderer::max_text_vertices);
@@ -215,11 +222,17 @@ class Display {
             }
         }
         write_hud(client, content);
+        write_feed();
         return present(content, target, client.scenery());
     }
 #endif
 
     bool failed() const { return failed_; }
+
+#ifdef FORGEEXTEN_NET
+    // A line of what the server said, shown for a while.
+    void hear(std::string_view text) { feed_.add(text); }
+#endif
 
   private:
     // Draws views_ and the scenery, with the camera at `target` if there is
@@ -308,6 +321,26 @@ class Display {
     }
 #endif
 
+#ifdef FORGEEXTEN_NET
+    // The last lines said, from the bottom left corner up.
+    void write_feed() {
+        feed_.step();
+        if (!font_) {
+            return;
+        }
+        constexpr float step = 30.0f;
+        float y = std::max(static_cast<float>(renderer_.size().height) - 16.0f -
+                               step * static_cast<float>(feed_.size()),
+                           16.0f);
+        for (std::size_t i = 0; i < feed_.size(); ++i) {
+            line_.clear();
+            const std::string_view text = feed_.line(i);
+            line_.append(text.data(), text.data() + text.size());
+            draw_line(y);
+        }
+    }
+#endif
+
     // Adds line_ to text_ at `y`, over a shadow, and moves `y` to the next.
     void draw_line(float &y) {
         const render::Size size = renderer_.size();
@@ -331,6 +364,7 @@ class Display {
     std::vector<runtime::EntityView> views_;
 #ifdef FORGEEXTEN_NET
     net::Playback playback_;
+    render::Feed feed_;
     std::vector<net::Piece> drawn_;
 #endif
     std::vector<render::Instance> instances_;
@@ -933,6 +967,24 @@ int join(int argc, char **argv) {
                     return 1;
                 case net::Client::State::connecting:
                     break;
+                }
+            }
+            // what happened, as the log of `run` tells it
+            for (const net::News &news : client.news()) {
+                fmt::memory_buffer line;
+                runtime::write_sentence(
+                    content, content.messages[news.message], news.type,
+                    [&](std::size_t i, content::FieldRef) {
+                        return news.values[i];
+                    },
+                    line);
+                log_told(content, news.tick, view(line));
+                if (display) {
+                    fmt::memory_buffer dated;
+                    write_when(content, news.tick, dated);
+                    fmt::format_to(std::back_inserter(dated), "  {}",
+                                   view(line));
+                    display->hear(view(dated));
                 }
             }
             if (display && !display->show_remote(client, content)) {

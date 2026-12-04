@@ -35,6 +35,10 @@ constexpr std::size_t max_places = 4095; // ENet's limit
 constexpr std::size_t chunks_remembered = 256;
 constexpr int chunks_a_turn = 8;
 constexpr int chunks_looked_at = 4096;
+// Of messages: how many are kept for the players' turns, and how many a player
+// is told in one turn.
+constexpr std::size_t news_kept = 4096;
+constexpr int news_a_turn = 8;
 // A peer that has not said hello by then is a stranger holding a place.
 constexpr enet_uint32 hello_timeout_ms = 5000;
 
@@ -80,6 +84,8 @@ struct Server::Impl {
         // the hud it was last told, as shown; nothing before the first
         std::optional<std::uint8_t> hud_count;
         std::array<float, content::max_hud_values> hud_shown{};
+        // how far in the news it was told, or passed over
+        std::uint64_t heard = 0;
     };
 
     // A player that another process handed over and is to come: its entity.
@@ -98,6 +104,16 @@ struct Server::Impl {
     std::uint32_t fingerprint_ = 0;
     std::vector<Player> players; // by the id of the peer
     std::optional<ecs::Entity> shared_hud;
+    // what there was to say, the oldest overwritten first
+    struct Item {
+        News message;
+        bool placed = false;
+        float x = 0.0f, z = 0.0f;
+    };
+    std::vector<Item> news; // empty when the content has no message
+    std::uint64_t news_seen = 0;
+    // per event, its message, if it has one that says something
+    std::vector<std::optional<std::uint16_t>> says;
     std::size_t joined = 0;
     std::uint64_t malformed = 0;
     Server::Stats stats;
@@ -194,6 +210,7 @@ struct Server::Impl {
         player.seen.clear();
         player.oldest = 0;
         player.hud_count.reset();
+        player.heard = news_seen; // not what happened before it came
         const Welcome welcome{player.entity.index, game.now()};
         encode(welcome, bytes);
         send(peer, reliable_channel, ENET_PACKET_FLAG_RELIABLE);
@@ -377,6 +394,61 @@ struct Server::Impl {
         shared_hud = hud_is_own() ? std::nullopt : game.hud_entity();
     }
 
+    // Keeps what the last tick has to say, for the turns of the players.
+    void gather_news() {
+        if (news.empty()) {
+            return;
+        }
+        for (const runtime::EmittedEvent &event : game.emitted()) {
+            const auto message = says[event.event];
+            if (!message) {
+                continue;
+            }
+            Item &item = news[news_seen++ % news.size()];
+            item.message.message = *message;
+            item.message.type = static_cast<std::uint16_t>(event.type);
+            item.message.tick = game.now() - 1; // the tick that ran
+            item.message.count = static_cast<std::uint8_t>(
+                game.content().messages[*message].refs[event.type].size());
+            item.message.values = event.fields;
+            item.placed = event.placed;
+            item.x = event.position[0];
+            item.z = event.position[2];
+        }
+    }
+
+    // What there is to say, since its last turn, to the player of peer `p`:
+    // what happened near `at`, and what happened nowhere. Past the most for a
+    // turn, the rest is passed over.
+    void tell_news(std::size_t p,
+                   const std::optional<std::array<float, 3>> &at) {
+        Player &player = players[p];
+        std::uint64_t from = player.heard;
+        if (news_seen - from > news.size()) {
+            from = news_seen - news.size();
+        }
+        const float reach = options.interest_radius * options.interest_radius;
+        int sent = 0;
+        for (; from != news_seen && sent < news_a_turn; ++from) {
+            const Item &item = news[from % news.size()];
+            if (item.placed) {
+                if (!at) {
+                    continue;
+                }
+                const float x = item.x - (*at)[0];
+                const float z = item.z - (*at)[2];
+                if (!(x * x + z * z <= reach)) {
+                    continue;
+                }
+            }
+            encode(item.message, bytes);
+            ++stats.news;
+            send(&host->peers[p], reliable_channel, ENET_PACKET_FLAG_RELIABLE);
+            ++sent;
+        }
+        player.heard = news_seen;
+    }
+
     // Whether the hud of the content is about the entity of each player.
     bool hud_is_own() const {
         const content::Content &content = game.content();
@@ -525,6 +597,16 @@ struct Server::Impl {
         Player &player = players[p];
         if (player.joined) {
             tell_hud(p); // even if its entity is gone
+            if (player.heard != news_seen) {
+                std::optional<std::array<float, 3>> at;
+                if (player.entity.index < slot_of.size() &&
+                    slot_of[player.entity.index] != 0xffffffffu &&
+                    views[slot_of[player.entity.index]].entity ==
+                        player.entity) {
+                    at = views[slot_of[player.entity.index]].position;
+                }
+                tell_news(p, at);
+            }
         }
         if (!player.joined || player.entity.index >= slot_of.size() ||
             slot_of[player.entity.index] == 0xffffffffu) {
@@ -565,6 +647,7 @@ struct Server::Impl {
             }
             look_for_exits();
         }
+        gather_news();
         const unsigned shares = std::max(options.snapshot_every, 1u);
         send_snapshots(ticks_since, shares);
         ticks_since = (ticks_since + 1) % shares;
@@ -621,6 +704,16 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
     }
     impl.port = bound.port;
     impl.players.resize(places);
+    const content::Content &content = game.content();
+    impl.says.resize(content.events.size());
+    for (std::size_t m = 0; m < content.messages.size(); ++m) {
+        const content::Message &message = content.messages[m];
+        // an empty line hides the event
+        if (!message.fields.empty() || !message.texts.front().empty()) {
+            impl.says[message.event] = static_cast<std::uint16_t>(m);
+            impl.news.resize(news_kept);
+        }
+    }
     if (!game.content().scenery.empty()) {
         for (auto &player : impl.players) {
             player.seen.reserve(chunks_remembered);

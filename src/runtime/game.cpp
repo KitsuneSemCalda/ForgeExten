@@ -503,6 +503,12 @@ void Game::announce(ecs::Entity entity, const content::State &state) {
     if (logged == 0) {
         logged = 1;
         EmittedEvent event{entity, emit, names_[entity.index].type};
+        if (position_ && world_.has(entity, *position_)) {
+            event.placed = true;
+            for (std::uint32_t axis = 0; axis < 3; ++axis) {
+                event.position[axis] = world_.value(entity, *position_, axis);
+            }
+        }
         if (const content::Message *found = message(emit)) {
             const std::vector<content::FieldRef> &refs =
                 found->refs[event.type];

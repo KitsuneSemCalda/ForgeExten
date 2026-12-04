@@ -338,6 +338,7 @@ register.zone("demo:upper", { scene = "demo:field", neighbors = { "demo:ground" 
 - Every entity type that emits the event needs exactly one component with each field, or the boot fails.
 - `""` hides the event. Once a game has any message, events without one, spawns and removals show only with `--debug`.
 - Braces only hold field names. At most 160 bytes and 8 fields. Any language.
+- The players of a server hear the messages of what happens within 60 meters of them, and of entities without `engine:position`: give a position to what should only be heard nearby.
 - Register after the entities of the same package or before: it is checked at the end of boot. A mod changes a line with `register.override.message`.
 - The log writes the tick and the world time before the text, so do not write them in it.
 - One line per event: a message about one character needs an event of its own (`demo:ana_died`).

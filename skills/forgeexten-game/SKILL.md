@@ -74,7 +74,8 @@ What a client gets and does:
 - Every three ticks, the entities within 60 meters of its player, at most 64: their type, state and position. No field values.
 - The scenery layers, and the cells that changed within 60 meters.
 - The values that the hud shows, when what is seen in it changes (see Hud in `forgeexten-content`).
-- It runs no world of its own, shows no messages and is asked no choices. `join` without a window only logs `joined as N` and, each second, `N things near, tick T`.
+- The messages (`register.message`) of what happens within 60 meters, and of what happens to entities without `engine:position`; at most 8 each turn, the rest is lost. Activities are not told. `join` logs them as `run` does, and its window shows the last 6.
+- It runs no world of its own and is asked no choices. `join` without a window logs `joined as N`, the messages and, each second, `N things near, tick T`.
 - `join --window` draws what it was told and sends the keys. It draws 100 ms in the past, moving things smoothly between two states, so its own entity also answers to keys that much later.
 
 A game with `register.zone` runs one process for each zone: `serve --zone NAME --link-key SECRET --link-port N --peer ZONE=LINKHOST:LINKPORT,CLIENTHOST:CLIENTPORT` (one `--peer` for each other zone; the second pair is where players are told to go; `--link-public` to let other machines link). Players start in the first zone; they go from one to another when their entity emits an exit. The processes trust each other by the shared key and nothing is encrypted: use a private network.

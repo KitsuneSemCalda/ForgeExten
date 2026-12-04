@@ -60,7 +60,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::hud)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::news)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -422,6 +422,44 @@ bool decode(std::span<const std::uint8_t> bytes, HudValues &out) {
     out.count = static_cast<std::uint8_t>(count);
     for (std::size_t i = 0; i < count; ++i) {
         // only ever written as text, so any number will do
+        out.values[i] = reader.get_float();
+    }
+    return true;
+}
+
+void encode(const News &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::news), 1);
+    put(out, message.message, 2);
+    put(out, message.type, 2);
+    put(out, message.tick, 8);
+    const std::size_t count =
+        std::min<std::size_t>(message.count, content::max_message_fields);
+    put(out, count, 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        put(out, std::bit_cast<std::uint32_t>(message.values[i]), 4);
+    }
+}
+
+bool decode(std::span<const std::uint8_t> bytes, News &out) {
+    // the kind, the message, the type, the tick and the count come first
+    constexpr std::size_t head = 1 + 2 + 2 + 8 + 1;
+    if (bytes.size() < head ||
+        bytes[0] != static_cast<std::uint8_t>(Kind::news)) {
+        return false;
+    }
+    const std::size_t count = bytes[head - 1];
+    if (count > content::max_message_fields ||
+        bytes.size() != head + count * 4) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(1);
+    out.message = static_cast<std::uint16_t>(reader.get(2));
+    out.type = static_cast<std::uint16_t>(reader.get(2));
+    out.tick = reader.get(8);
+    out.count = static_cast<std::uint8_t>(reader.get(1));
+    for (std::size_t i = 0; i < count; ++i) {
         out.values[i] = reader.get_float();
     }
     return true;

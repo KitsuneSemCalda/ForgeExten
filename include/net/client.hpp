@@ -51,6 +51,10 @@ class Client {
     // with no field is shown while joined.
     std::optional<std::span<const float>> hud() const;
 
+    // What there was to say that arrived in the last poll(), in order. Each
+    // fits its message of the content. At most 64; more are lost.
+    std::span<const News> news() const;
+
     // The layers of scenery the server told of, made from the content, with the
     // cells that changed near this player as the server last said them.
     const std::vector<runtime::Scenery> &scenery() const;

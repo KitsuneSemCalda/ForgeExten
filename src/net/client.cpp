@@ -27,7 +27,9 @@ struct Client::Impl {
     std::uint32_t fingerprint_ = 0;
     DeltaReceiver receiver;
     HudValues hud;
-    std::optional<std::size_t> hud_fields; // of the content, if it has a hud
+    std::vector<content::Message> messages; // of the content
+    std::vector<News> news;                 // of the last poll()
+    std::optional<std::size_t> hud_fields;  // of the content, if it has a hud
     // what makes a layer of scenery, from the content, and those told of
     std::vector<content::SceneryType> types;
     std::vector<std::vector<content::SceneryLayer>> layers; // per scene
@@ -140,6 +142,21 @@ struct Client::Impl {
                 decode(message, hud);
             }
             break;
+        case Kind::news: {
+            News told;
+            if (state != State::joined || news.size() == news.capacity() ||
+                !decode(message, told) || told.message >= messages.size()) {
+                break;
+            }
+            // as many values as that message has fields for that type
+            const content::Message &said = messages[told.message];
+            if (told.type < said.refs.size() &&
+                said.refs[told.type].size() == told.count &&
+                said.texts.size() == std::size_t{told.count} + 1) {
+                news.push_back(told);
+            }
+            break;
+        }
         case Kind::layer:
         case Kind::chunk:
         case Kind::cells:
@@ -199,6 +216,8 @@ Client::Client(const content::Content &content, const std::string &host,
     Impl &impl = *impl_;
     impl.fingerprint_ = content::fingerprint(content);
     impl.types = content.scenery;
+    impl.messages = content.messages;
+    impl.news.reserve(64);
     if (content.hud) {
         std::size_t fields = 0;
         for (const content::Sentence &line : content.hud->lines) {
@@ -238,6 +257,7 @@ const std::vector<runtime::Scenery> &Client::scenery() const {
     return impl_->scenery;
 }
 const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
+std::span<const News> Client::news() const { return impl_->news; }
 const DeltaReceiver &Client::received() const { return impl_->receiver; }
 std::optional<std::span<const float>> Client::hud() const {
     const Impl &impl = *impl_;
@@ -247,7 +267,10 @@ std::optional<std::span<const float>> Client::hud() const {
     }
     return std::span<const float>(impl.hud.values.data(), impl.hud.count);
 }
-void Client::poll() { impl_->poll(); }
+void Client::poll() {
+    impl_->news.clear();
+    impl_->poll();
+}
 
 bool Client::press(content::Key key, bool down) {
     if (impl_->state != State::joined) {

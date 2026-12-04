@@ -60,6 +60,9 @@ struct EmittedEvent {
     std::uint32_t type = 0; // index into content().entities
     // the fields of the event's message, read before the entity could go
     std::array<float, content::max_message_fields> fields = {};
+    // where it was then, if it has engine:position
+    bool placed = false;
+    std::array<float, 3> position = {};
 };
 
 // An entity in a state that has something to say about itself.
