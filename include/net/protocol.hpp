@@ -13,7 +13,7 @@
 
 namespace forgeexten::net {
 
-constexpr std::uint8_t protocol_version = 4;
+constexpr std::uint8_t protocol_version = 5;
 
 // The most things one snapshot tells about, so that it fits in one packet.
 constexpr std::size_t max_pieces = 64;
@@ -36,6 +36,7 @@ enum class Kind : std::uint8_t {
     layer = 13, // there is such a layer, as its seed makes it
     chunk = 14, // and these cells of it are now like this
     cells = 15, // or only these few cells changed
+    hud = 16,   // server to client: what the hud shows now
 };
 
 enum class Refusal : std::uint8_t {
@@ -143,6 +144,13 @@ struct Cells {
     content::ChunkChanges changes{};
 };
 
+// The values that the hud of the content shows, one for each field of its
+// lines, in order. None: there is nothing to show.
+struct HudValues {
+    std::uint8_t count = 0;
+    std::array<float, content::max_hud_values> values{};
+};
+
 // The newest snapshot or delta that the client could use, by its tick.
 struct Ack {
     std::uint64_t tick = 0;
@@ -168,6 +176,7 @@ void encode(const Ack &message, std::vector<std::uint8_t> &out);
 void encode(const Layer &message, std::vector<std::uint8_t> &out);
 void encode(const Chunk &message, std::vector<std::uint8_t> &out);
 void encode(const Cells &message, std::vector<std::uint8_t> &out);
+void encode(const HudValues &message, std::vector<std::uint8_t> &out);
 
 bool decode(std::span<const std::uint8_t> bytes, Hello &out);
 bool decode(std::span<const std::uint8_t> bytes, Welcome &out);
@@ -185,5 +194,6 @@ bool decode(std::span<const std::uint8_t> bytes, Ack &out);
 bool decode(std::span<const std::uint8_t> bytes, Layer &out);
 bool decode(std::span<const std::uint8_t> bytes, Chunk &out);
 bool decode(std::span<const std::uint8_t> bytes, Cells &out);
+bool decode(std::span<const std::uint8_t> bytes, HudValues &out);
 
 } // namespace forgeexten::net

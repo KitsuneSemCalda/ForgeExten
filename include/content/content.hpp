@@ -334,6 +334,8 @@ struct Zone {
 };
 
 constexpr std::size_t max_hud_lines = 8;
+// The most fields a hud can show, in all its lines.
+constexpr std::size_t max_hud_values = max_hud_lines * max_message_fields;
 
 // Lines of text in a corner of the window about the first entity, by index, of
 // a type, with the values it has now. A line is written like a message.

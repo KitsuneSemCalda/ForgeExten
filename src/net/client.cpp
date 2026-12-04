@@ -26,6 +26,8 @@ struct Client::Impl {
     std::uint32_t self = 0;
     std::uint32_t fingerprint_ = 0;
     DeltaReceiver receiver;
+    HudValues hud;
+    std::optional<std::size_t> hud_fields; // of the content, if it has a hud
     // what makes a layer of scenery, from the content, and those told of
     std::vector<content::SceneryType> types;
     std::vector<std::vector<content::SceneryLayer>> layers; // per scene
@@ -115,6 +117,7 @@ struct Client::Impl {
                 state = State::connecting;
                 receiver = DeltaReceiver(); // another world, another ticks
                 scenery.clear();
+                hud = {};
                 ++hops;
             }
             break;
@@ -129,6 +132,12 @@ struct Client::Impl {
             if (state == State::connecting && decode(message, reason)) {
                 refusal = reason;
                 state = State::refused;
+            }
+            break;
+        case Kind::hud:
+            if (state == State::joined) {
+                // a message that does not fit leaves what was there
+                decode(message, hud);
             }
             break;
         case Kind::layer:
@@ -190,6 +199,13 @@ Client::Client(const content::Content &content, const std::string &host,
     Impl &impl = *impl_;
     impl.fingerprint_ = content::fingerprint(content);
     impl.types = content.scenery;
+    if (content.hud) {
+        std::size_t fields = 0;
+        for (const content::Sentence &line : content.hud->lines) {
+            fields += line.refs[content.hud->entity].size();
+        }
+        impl.hud_fields = fields;
+    }
     std::size_t layers = 0;
     for (const content::Scene &scene : content.scenes) {
         impl.layers.push_back(scene.scenery);
@@ -223,6 +239,14 @@ const std::vector<runtime::Scenery> &Client::scenery() const {
 }
 const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
 const DeltaReceiver &Client::received() const { return impl_->receiver; }
+std::optional<std::span<const float>> Client::hud() const {
+    const Impl &impl = *impl_;
+    if (!impl.hud_fields || impl.state != State::joined ||
+        impl.hud.count != *impl.hud_fields) {
+        return std::nullopt;
+    }
+    return std::span<const float>(impl.hud.values.data(), impl.hud.count);
+}
 void Client::poll() { impl_->poll(); }
 
 bool Client::press(content::Key key, bool down) {

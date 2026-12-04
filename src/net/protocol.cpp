@@ -60,7 +60,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::cells)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::hud)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -394,6 +394,36 @@ bool decode(std::span<const std::uint8_t> bytes, Cells &out) {
         result.changes[i] = change;
     }
     out = result;
+    return true;
+}
+
+void encode(const HudValues &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::hud), 1);
+    const std::size_t count =
+        std::min<std::size_t>(message.count, content::max_hud_values);
+    put(out, count, 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        put(out, std::bit_cast<std::uint32_t>(message.values[i]), 4);
+    }
+}
+
+bool decode(std::span<const std::uint8_t> bytes, HudValues &out) {
+    // the kind and the count come first
+    if (bytes.size() < 2 || bytes[0] != static_cast<std::uint8_t>(Kind::hud)) {
+        return false;
+    }
+    const std::size_t count = bytes[1];
+    if (count > content::max_hud_values || bytes.size() != 2 + count * 4) {
+        return false;
+    }
+    Reader reader(bytes);
+    reader.get(2);
+    out.count = static_cast<std::uint8_t>(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        // only ever written as text, so any number will do
+        out.values[i] = reader.get_float();
+    }
     return true;
 }
 

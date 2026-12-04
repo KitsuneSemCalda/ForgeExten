@@ -306,7 +306,7 @@ register.camera("demo:camera", { follow = "demo:walker", range = 14 })
 
 ## Hud
 
-`register.hud(name, { entity, lines })` shows lines of text in the top left corner of the window, about the first entity, by index, of the type `entity`, which needs a machine. One per game. Each line is written like a message: `{field}` is replaced by that field's value now and `{field%}` by the value times 100, from 1 to 8 lines of at most 160 bytes, each field in exactly one component of the entity. Only `run --window` shows it (`join --window` does not), and nothing shows while no entity of the type exists.
+`register.hud(name, { entity, lines })` shows lines of text in the top left corner of the window, about the first entity, by index, of the type `entity`, which needs a machine. One per game. Each line is written like a message: `{field}` is replaced by that field's value now and `{field%}` by the value times 100, from 1 to 8 lines of at most 160 bytes, each field in exactly one component of the entity. Only a window shows it, and nothing shows while no entity of the type exists. In `join --window`, a hud of the type that `register.controls` names is about the player's own entity; of another type, about the first of it, the same for every player.
 
 ```lua
 register.hud("demo:hud", { entity = "demo:walker", lines = { "Step: {speed}", "Position z: {z}" } })

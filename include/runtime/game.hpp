@@ -295,10 +295,6 @@ class Game {
     // per machine, per state
     std::vector<std::vector<std::optional<std::uint32_t>>> activity_of_;
     std::vector<char> told_; // per entity index, used by doing()
-    // Appends `sentence`, with its fields read through `value(i, ref)`.
-    template <class Value>
-    void write(const content::Sentence &sentence, std::uint32_t type,
-               Value value, fmt::memory_buffer &out) const;
     std::vector<EmittedEvent> emitted_, emitting_;
     std::vector<char> logged_; // per entity and event: already in emitting_
     std::size_t emit_kinds_ = 0;

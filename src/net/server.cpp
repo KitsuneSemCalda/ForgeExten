@@ -1,4 +1,5 @@
 #include "net/server.hpp"
+#include "runtime/sentence.hpp"
 
 #include "content/fingerprint.hpp"
 #include "net/delta.hpp"
@@ -8,6 +9,8 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -74,6 +77,9 @@ struct Server::Impl {
         std::size_t layers = 0;
         std::vector<Seen> seen;
         std::size_t oldest = 0;
+        // the hud it was last told, as shown; nothing before the first
+        std::optional<std::uint8_t> hud_count;
+        std::array<float, content::max_hud_values> hud_shown{};
     };
 
     // A player that another process handed over and is to come: its entity.
@@ -91,6 +97,7 @@ struct Server::Impl {
     std::uint16_t port = 0;
     std::uint32_t fingerprint_ = 0;
     std::vector<Player> players; // by the id of the peer
+    std::optional<ecs::Entity> shared_hud;
     std::size_t joined = 0;
     std::uint64_t malformed = 0;
     Server::Stats stats;
@@ -186,6 +193,7 @@ struct Server::Impl {
         player.layers = 0;
         player.seen.clear();
         player.oldest = 0;
+        player.hud_count.reset();
         const Welcome welcome{player.entity.index, game.now()};
         encode(welcome, bytes);
         send(peer, reliable_channel, ENET_PACKET_FLAG_RELIABLE);
@@ -365,6 +373,56 @@ struct Server::Impl {
             slot_of[views[i].entity.index] = i;
         }
         interest.build(views, options.interest_radius);
+        // a hud about a type that players do not have is about one entity
+        shared_hud = hud_is_own() ? std::nullopt : game.hud_entity();
+    }
+
+    // Whether the hud of the content is about the entity of each player.
+    bool hud_is_own() const {
+        const content::Content &content = game.content();
+        return content.hud && content.controls &&
+               content.hud->entity == content.controls->entity;
+    }
+
+    // What the hud shows, told to the player of peer `p` when what can be seen
+    // in it is not what it was last told.
+    void tell_hud(std::size_t p) {
+        const content::Content &content = game.content();
+        if (!content.hud) {
+            return;
+        }
+        Player &player = players[p];
+        const std::optional<ecs::Entity> about =
+            hud_is_own() ? std::optional(player.entity) : shared_hud;
+        HudValues message;
+        std::array<float, content::max_hud_values> shown{};
+        if (about && game.world().alive(*about)) {
+            for (const content::Sentence &line : content.hud->lines) {
+                const auto &refs = line.refs[content.hud->entity];
+                for (std::size_t i = 0; i < refs.size(); ++i) {
+                    const float value = game.world().value(
+                        *about, refs[i].component, refs[i].field);
+                    shown[message.count] =
+                        runtime::shown_value(content, line, i, refs[i], value);
+                    message.values[message.count++] = value;
+                }
+            }
+        }
+        // bits, so that what is not a number is the same as itself
+        const auto same = [](float a, float b) {
+            return std::bit_cast<std::uint32_t>(a) ==
+                   std::bit_cast<std::uint32_t>(b);
+        };
+        if (player.hud_count == message.count &&
+            std::equal(shown.begin(), shown.begin() + message.count,
+                       player.hud_shown.begin(), same)) {
+            return;
+        }
+        player.hud_count = message.count;
+        player.hud_shown = shown;
+        encode(message, bytes);
+        ++stats.huds;
+        send(&host->peers[p], reliable_channel, ENET_PACKET_FLAG_RELIABLE);
     }
 
     // The layers that the player does not know of, and the changed chunks near
@@ -465,6 +523,9 @@ struct Server::Impl {
     // thing that has gone since is still in it: the next one will not have it.
     void tell(std::size_t p) {
         Player &player = players[p];
+        if (player.joined) {
+            tell_hud(p); // even if its entity is gone
+        }
         if (!player.joined || player.entity.index >= slot_of.size() ||
             slot_of[player.entity.index] == 0xffffffffu) {
             return;

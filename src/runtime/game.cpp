@@ -1,4 +1,5 @@
 #include "runtime/game.hpp"
+#include "runtime/sentence.hpp"
 
 #include "flags.hpp"
 
@@ -383,41 +384,14 @@ const content::Message *Game::message(content::EventId event) const {
     return index ? &content_.messages[*index] : nullptr;
 }
 
-template <class Value>
-void Game::write(const content::Sentence &sentence, std::uint32_t type,
-                 Value value_of, fmt::memory_buffer &out) const {
-    const auto text = [&](std::string_view part) {
-        out.append(part.data(), part.data() + part.size());
-    };
-    const std::vector<content::FieldRef> &refs = sentence.refs[type];
-    for (std::size_t i = 0; i < refs.size(); ++i) {
-        text(sentence.texts[i]);
-        const content::Field &field =
-            content_.components[refs[i].component].fields[refs[i].field];
-        const float value = value_of(i, refs[i]);
-        if (field.type == content::FieldType::text) {
-            text(content_.texts[static_cast<std::size_t>(value)]);
-        } else if (field.type == content::FieldType::boolean) {
-            text(value != 0.0f ? "true" : "false");
-        } else {
-            // whole numbers: an age of 47.9 is 47
-            const float shown =
-                sentence.percent[i] != 0 ? value * 100.0f : value;
-            fmt::format_to(std::back_inserter(out), "{:.0f}",
-                           std::trunc(shown));
-        }
-    }
-    text(sentence.texts.back());
-}
-
 bool Game::describe(const EmittedEvent &event, fmt::memory_buffer &out) const {
     const content::Message *found = message(event.event);
     if (found == nullptr) {
         return false;
     }
     // read when it was emitted
-    write(
-        *found, event.type,
+    write_sentence(
+        content_, *found, event.type,
         [&](std::size_t i, content::FieldRef) { return event.fields[i]; }, out);
     return true;
 }
@@ -430,8 +404,8 @@ void Game::describe(const Doing &doing, fmt::memory_buffer &out) {
 
 void Game::describe(const content::Sentence &sentence, ecs::Entity entity,
                     std::uint32_t type, fmt::memory_buffer &out) {
-    write(
-        sentence, type,
+    write_sentence(
+        content_, sentence, type,
         [&](std::size_t, content::FieldRef ref) {
             return ByEntity{world_, entity}(ref);
         },

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,11 @@ class Client {
 
     // The states that arrived, for Playback to draw between.
     const DeltaReceiver &received() const;
+
+    // What the hud of the content shows now, as the server last said: one value
+    // for each field of its lines. Nothing while it is not to be shown; a hud
+    // with no field is shown while joined.
+    std::optional<std::span<const float>> hud() const;
 
     // The layers of scenery the server told of, made from the content, with the
     // cells that changed near this player as the server last said them.

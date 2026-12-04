@@ -8,6 +8,7 @@
 #include "render/renderer.hpp"
 #include "runtime/game.hpp"
 #include "runtime/play.hpp"
+#include "runtime/sentence.hpp"
 #include "script/script.hpp"
 
 #include <spdlog/spdlog.h>
@@ -194,8 +195,7 @@ class Display {
 
 #ifdef FORGEEXTEN_NET
     // The same for a player of a server: what the server last said, and the
-    // keys go to the server. There is no hud, which needs the values of the
-    // entity.
+    // keys go to the server.
     bool show_remote(net::Client &client, const content::Content &content) {
         if (!window_.poll()) {
             return false;
@@ -214,7 +214,7 @@ class Display {
                 target = piece.position;
             }
         }
-        text_.clear();
+        write_hud(client, content);
         return present(content, target, client.scenery());
     }
 #endif
@@ -273,22 +273,52 @@ class Display {
             return;
         }
         const content::Hud &hud = *game.content().hud;
-        const render::Size size = renderer_.size();
-        constexpr float height = 24.0f;
         float y = 16.0f;
         for (const content::Sentence &line : hud.lines) {
             line_.clear();
             game.describe(line, *entity, static_cast<std::uint32_t>(hud.entity),
                           line_);
-            const std::string_view text(line_.data(), line_.size());
-            font_->layout(text, 18.0f, y + 2.0f, height, size,
-                          {0.0f, 0.0f, 0.0f, 0.8f}, text_,
-                          render::Renderer::max_text_vertices);
-            font_->layout(text, 16.0f, y, height, size,
-                          {1.0f, 1.0f, 1.0f, 1.0f}, text_,
-                          render::Renderer::max_text_vertices);
-            y += height + 6.0f;
+            draw_line(y);
         }
+    }
+
+#ifdef FORGEEXTEN_NET
+    // The same with the values that the server told.
+    void write_hud(const net::Client &client, const content::Content &content) {
+        text_.clear();
+        const auto values = client.hud();
+        if (!font_ || !values) {
+            return;
+        }
+        const content::Hud &hud = *content.hud;
+        const auto type = static_cast<std::uint32_t>(hud.entity);
+        std::size_t at = 0;
+        float y = 16.0f;
+        for (const content::Sentence &line : hud.lines) {
+            line_.clear();
+            runtime::write_sentence(
+                content, line, type,
+                [&](std::size_t i, content::FieldRef) {
+                    return (*values)[at + i];
+                },
+                line_);
+            at += line.refs[type].size();
+            draw_line(y);
+        }
+    }
+#endif
+
+    // Adds line_ to text_ at `y`, over a shadow, and moves `y` to the next.
+    void draw_line(float &y) {
+        const render::Size size = renderer_.size();
+        constexpr float height = 24.0f;
+        const std::string_view text(line_.data(), line_.size());
+        font_->layout(text, 18.0f, y + 2.0f, height, size,
+                      {0.0f, 0.0f, 0.0f, 0.8f}, text_,
+                      render::Renderer::max_text_vertices);
+        font_->layout(text, 16.0f, y, height, size, {1.0f, 1.0f, 1.0f, 1.0f},
+                      text_, render::Renderer::max_text_vertices);
+        y += height + 6.0f;
     }
 
     void reserve(std::uint32_t capacity) {
