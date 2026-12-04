@@ -208,6 +208,18 @@ Game::Game(content::Content content, std::uint32_t capacity)
     scenes_.reserve(content_.rules.size());
     pending_.reserve(content_.events.size());
     deferred_.reserve(content_.events.size());
+    std::size_t layers = 0;
+    for (const content::Scene &scene : content_.scenes) {
+        layers += scene.scenery.size();
+    }
+    scenery_.reserve(layers);
+    for (const content::SceneryType &type : content_.scenery) {
+        std::vector<char> &turns = turns_.emplace_back();
+        turns.assign(content_.entities.size(), 0);
+        for (const std::size_t by : type.touched_by) {
+            turns[by] = 1;
+        }
+    }
     reserve_buffers();
 }
 
@@ -242,6 +254,10 @@ void Game::reserve_buffers() {
             in_contact_[contact.a] = 1;
             in_contact_[contact.b] = 1;
         }
+    }
+    if (!content_.scenery.empty()) {
+        sprouting_.reserve(world_.capacity());
+        origin_.resize(world_.capacity());
     }
     names_.resize(world_.capacity());
     told_.resize(world_.capacity());
@@ -290,6 +306,9 @@ void Game::load(std::size_t scene) {
     // a scene that enters again would repeat its names
     const bool first = loaded_[scene] == 0;
     loaded_[scene] = 1;
+    if (first) {
+        lay(scene); // what stands there already is not laid again
+    }
     std::vector<ecs::Entity> entities;
     entities.reserve(source.entities.size());
     for (const content::SceneEntity &entry : source.entities) {
@@ -829,6 +848,81 @@ void Game::find_fixed_touches(float cell) {
     }
 }
 
+void Game::lay(std::size_t scene) {
+    const auto layers = content_.scenes[scene].scenery.size();
+    for (std::uint32_t i = 0; i < layers; ++i) {
+        scenery_.emplace_back(content_, static_cast<std::uint32_t>(scene), i);
+    }
+}
+
+void Game::meet_scenery() {
+    // a body looks at no more cells than this, whatever its size
+    std::uint64_t checks = max_checks_per_body * world_.capacity();
+    for (Body &body : bodies_) {
+        for (std::uint32_t l = 0; l < scenery_.size(); ++l) {
+            Scenery &layer = scenery_[l];
+            const content::SceneryType &type = content_.scenery[layer.type()];
+            const float reach_sum = body.radius + type.radius;
+            // the first and the last column or row that the body can touch
+            const auto span = [&](float from, std::uint32_t count) {
+                const float first =
+                    std::floor((from - reach_sum) / layer.cell_size());
+                const float last =
+                    std::floor((from + reach_sum) / layer.cell_size());
+                const float top = static_cast<float>(count - 1);
+                if (last < 0.0f || first > top) {
+                    return std::pair<std::uint32_t, std::uint32_t>{1, 0};
+                }
+                return std::pair{
+                    static_cast<std::uint32_t>(std::max(first, 0.0f)),
+                    static_cast<std::uint32_t>(std::min(last, top))};
+            };
+            const auto [left, right] =
+                span(body.x - layer.layer().x, layer.columns());
+            const auto [near, far] =
+                span(body.z - layer.layer().z, layer.rows());
+            for (std::uint32_t row = near; row <= far; ++row) {
+                for (std::uint32_t column = left; column <= right; ++column) {
+                    if (checks == 0) {
+                        spdlog::warn("too much scenery close to the bodies");
+                        return;
+                    }
+                    --checks;
+                    const std::uint32_t cell = row * layer.columns() + column;
+                    if (!layer.has(cell)) {
+                        continue;
+                    }
+                    const std::array<float, 2> at = layer.position(cell);
+                    const float dx = body.x - at[0];
+                    const float dz = body.z - at[1];
+                    const float squared = dx * dx + dz * dz;
+                    if (!(squared < reach_sum * reach_sum)) {
+                        continue;
+                    }
+                    if (turns_[layer.type()][body.type] != 0) {
+                        // no push: the entity must find them still touching
+                        if (sprouting_.size() < sprouting_.capacity()) {
+                            layer.set(cell, false);
+                            sprouting_.push_back({l, cell});
+                        }
+                    } else if (body.solid && type.solid) {
+                        const float distance = std::sqrt(squared);
+                        const float overlap = reach_sum - distance;
+                        const float nx =
+                            distance > 1.0e-6f ? dx / distance : 1.0f;
+                        const float nz =
+                            distance > 1.0e-6f ? dz / distance : 0.0f;
+                        body.x += nx * overlap;
+                        body.z += nz * overlap;
+                        world_.value(body.entity, *position_, 0) = body.x;
+                        world_.value(body.entity, *position_, 2) = body.z;
+                    }
+                }
+            }
+        }
+    }
+}
+
 void Game::resolve_bodies() {
     touches_.clear();
     if (!body_ || !position_) {
@@ -839,7 +933,9 @@ void Game::resolve_bodies() {
     const float cell = 2.0f * collect_bodies(fixed_changed);
     if (bodies_.size() + fixed_.size() < 2) {
         fixed_cell_ = 0.0f;
-        return;
+        if (bodies_.empty() || scenery_.empty()) {
+            return;
+        }
     }
     fill_grid(bodies_, cell, cell_start_, cell_items_);
     if (fixed_changed || cell != fixed_cell_) {
@@ -912,6 +1008,7 @@ void Game::resolve_bodies() {
             }
         }
     }
+    meet_scenery(); // last, as the fixed bodies
     if (full) {
         spdlog::warn("too many bodies close together");
     }
@@ -1086,8 +1183,38 @@ void Game::tick() {
         load(scene);
     }
     scenes_.clear();
+    for (const Piece &piece : sprouting_) {
+        const Scenery &layer = scenery_[piece.layer];
+        const content::SceneryType &type = content_.scenery[layer.type()];
+        const ecs::Entity entity = spawn(*type.becomes);
+        const std::array<float, 2> at = layer.position(piece.cell);
+        // a type with a body has a position
+        world_.value(entity, *position_, 0) = at[0];
+        world_.value(entity, *position_, 1) = layer.layer().y;
+        world_.value(entity, *position_, 2) = at[1];
+        origin_[entity.index] = {entity.generation, piece};
+        spawned_.push_back(entity);
+    }
+    sprouting_.clear();
     for (const ecs::Entity entity : doomed_) {
-        if (world_.destroy(entity)) { // unless the host already did
+        if (!world_.alive(entity)) { // the host already destroyed it
+            continue;
+        }
+        // one that settles gives its cell back its piece
+        const auto machine =
+            content_.entities[names_[entity.index].type].machine;
+        if (entity.index < origin_.size() && machine) {
+            Origin &origin = origin_[entity.index];
+            const auto state = static_cast<std::size_t>(
+                world_.value(entity, state_component(*machine), 0));
+            if (origin.piece.layer != no_layer &&
+                origin.generation == entity.generation &&
+                content_.machines[*machine].states[state].settle) {
+                scenery_[origin.piece.layer].set(origin.piece.cell, true);
+                origin.piece.layer = no_layer;
+            }
+        }
+        if (world_.destroy(entity)) {
             destroyed_.push_back(entity);
         }
     }

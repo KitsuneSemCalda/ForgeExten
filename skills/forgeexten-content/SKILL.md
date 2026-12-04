@@ -261,6 +261,32 @@ register.contact("demo:bump", { a = "demo:fighter", b = "demo:fighter", event = 
 - Limits for each tick: 8 touches and 64 pair checks for each entity of the world's capacity. A crowd past them loses the last touches and the log says "too many bodies close together".
 - Bodies in a contact must have a body, and one of the two types must have a machine that hears the event, or the boot fails.
 
+## Scenery
+
+Trees, rocks and walls that stand still and are alike are not entities: they are scenery, one bit for each cell, so millions cost little. `register.scenery(name, { look, radius, cell, solid, becomes })` makes a type; `cell` (meters, at least twice `radius`) is the room of one piece, `solid` pushes bodies out. A scene fills rectangles with it: `scenery = { { type, x, y, z, width, depth, density, seed } }` (`x`, `z` are a corner, `density` the part of the cells with a piece; the same seed gives the same places). Scenery has no machine, fields or events. To make it react, give it `becomes`, an entity type with `engine:body` (radius at least the piece's), and `register.contact` between a moving type and the scenery name: the touched piece turns into that entity at the end of the tick, and the contact is told from the next. Without such a contact it only pushes. A state with `destroy = true` leaves the cell empty; `settle = true` gives the cell its piece back. Register the entity of `becomes` before the scenery, and the scenery before the contacts and scenes that name it. Not drawn by the window yet, and clients of a server are not told about it.
+
+```lua
+register.machine("demo:stump_logic", {
+    initial = "struck",
+    states = {
+        struck = { on = { ["demo:chopped"] = "falling" } },
+        falling = { destroy = true },
+    },
+})
+register.entity("demo:struck_tree", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.5, solid = 1, fixed = 1 } },
+    machine = "demo:stump_logic",
+})
+register.entity("demo:lumberjack", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.5, solid = 1 } },
+})
+register.scenery("demo:tree", { radius = 0.5, cell = 2, solid = true, becomes = "demo:struck_tree" })
+register.contact("demo:chop", { a = "demo:lumberjack", b = "demo:tree", event = "demo:chopped" })
+register.scene("demo:forest", {
+    scenery = { { type = "demo:tree", x = 20, z = 20, width = 100, depth = 100, density = 0.2, seed = 7 } },
+})
+```
+
 ## Camera
 
 `register.camera(name, { follow, range })` makes the window's camera follow the first entity, by index, of the type `follow` (it needs `engine:position`) and show `range` meters around it, from 1 to 10000, 10 if left out. One per game. Without it, or while no entity of the type exists, the camera shows everything that has been drawn. The view is the same fixed one, from above and in front. Only `run --window` has a camera.

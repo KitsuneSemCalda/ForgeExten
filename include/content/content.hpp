@@ -3,6 +3,7 @@
 #include "content/keys.hpp"
 #include "ecs/world.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -118,6 +119,8 @@ struct State {
     // a second number with it, for rules that reach one entity by id: the
     // generation of the entity the first one names
     std::optional<FieldRef> carry2 = std::nullopt;
+    // with destroy: an entity that came from scenery goes back to it
+    bool settle = false;
 };
 
 // How the entities of a type react: one state at a time.
@@ -196,6 +199,39 @@ struct SceneEntity {
     std::vector<FieldValue> values = {};
 };
 
+// Things that stand still and are alike, kept as one bit a cell (ADR 0043): no
+// machine, no fields, no events. At most one in each cell of a layer.
+struct SceneryType {
+    std::string name;
+    std::optional<std::uint32_t> look; // index into Content::models
+    float radius = 0.5f;
+    float cell = 1.0f; // meters, at least twice the radius
+    bool solid = false;
+    // the entity type a piece turns into when a type of `touched_by` touches it
+    std::optional<std::size_t> becomes;
+    std::vector<std::size_t> touched_by; // indices into Content::entities
+};
+
+// A rectangle of a scene filled with a type of scenery: from x and z, of width
+// along x and depth along z. `density` is the part of the cells with a piece,
+// and `seed` says which.
+struct SceneryLayer {
+    std::uint32_t type = 0; // index into Content::scenery
+    float x = 0, y = 0, z = 0;
+    float width = 0, depth = 0;
+    float density = 0;
+    std::uint32_t seed = 0;
+};
+
+// The most cells of one layer: 128 MiB of bits.
+constexpr std::uint64_t max_scenery_cells = std::uint64_t{1} << 30;
+
+// How many cells of `cell` meters cover `length` meters.
+inline std::uint32_t cells_along(float length, float cell) {
+    return static_cast<std::uint32_t>(
+        std::ceil(static_cast<double>(length) / static_cast<double>(cell)));
+}
+
 struct SceneEvent {
     std::uint32_t tick; // counted from the tick the scene enters the world
     EventId event;
@@ -206,6 +242,7 @@ struct Scene {
     std::string name;
     std::vector<SceneEntity> entities;
     std::vector<SceneEvent> events;
+    std::vector<SceneryLayer> scenery = {};
 };
 
 constexpr std::size_t max_message_bytes = 160;
@@ -346,6 +383,7 @@ struct Content {
     std::vector<Zone> zones;
     std::vector<Contact> contacts;
     std::vector<Role> roles;
+    std::vector<SceneryType> scenery;
 };
 
 // Position of the item called `name`, if any.

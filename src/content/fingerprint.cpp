@@ -41,6 +41,23 @@ std::uint32_t fingerprint(const content::Content &content) {
             add(events.up ? content.events[*events.up] : "");
         }
     }
+    // the cells of a saved game mean something only in the same layers
+    for (const content::SceneryType &scenery : content.scenery) {
+        add(scenery.name);
+        add(std::to_string(scenery.cell));
+        add(std::to_string(scenery.radius));
+    }
+    for (const content::Scene &scene : content.scenes) {
+        for (const content::SceneryLayer &layer : scene.scenery) {
+            add(scene.name);
+            add(content.scenery[layer.type].name);
+            for (const float number :
+                 {layer.x, layer.z, layer.width, layer.depth, layer.density}) {
+                add(std::to_string(number));
+            }
+            add(std::to_string(layer.seed));
+        }
+    }
     return hash;
 }
 

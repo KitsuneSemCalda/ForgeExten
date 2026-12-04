@@ -2,6 +2,7 @@
 
 #include "content/content.hpp"
 #include "ecs/world.hpp"
+#include "runtime/scenery.hpp"
 
 #include <spdlog/fmt/fmt.h>
 
@@ -194,6 +195,9 @@ class Game {
     };
     const std::vector<Touch> &touches() const { return touches_; }
 
+    // The layers of scenery of the scenes that entered the world (ADR 0043).
+    const std::vector<Scenery> &scenery() const { return scenery_; }
+
     // What entities emitted during the last tick, including in reaction to
     // events sent before it. Each entity lists an event once.
     const std::vector<EmittedEvent> &emitted() const { return emitted_; }
@@ -261,6 +265,11 @@ class Game {
     void tell_touch(const Body &one, const Body &other,
                     std::vector<Touch> &out) const;
     void find_fixed_touches(float cell);
+    // Pushes the moving bodies out of the scenery, and picks the pieces that
+    // turn into entities because of what touched them.
+    void meet_scenery();
+    // Adds the layers of a scene.
+    void lay(std::size_t scene);
 
     content::Content content_;
     ecs::World world_;
@@ -325,6 +334,21 @@ class Game {
     std::vector<Touch> touches_;
     std::vector<Touch> fixed_touches_; // of two fixed bodies, told each tick
     std::vector<char> in_contact_;     // per type: some contact names it
+    std::vector<Scenery> scenery_;
+    // a piece that turns into an entity at the end of the tick
+    struct Piece {
+        std::uint32_t layer, cell; // layer: index into scenery_
+    };
+    std::vector<Piece> sprouting_;
+    // per entity index: the piece it came from, while the generation matches
+    struct Origin {
+        std::uint32_t generation = 0;
+        Piece piece{no_layer, 0};
+    };
+    static constexpr std::uint32_t no_layer = 0xffffffffu;
+    std::vector<Origin> origin_;
+    // per type of scenery, per type of entity: touching turns the piece
+    std::vector<std::vector<char>> turns_;
     std::uint64_t now_ = 0;
     std::vector<Name> names_;  // per entity index
     std::vector<char> loaded_; // per scene: has entered the world before

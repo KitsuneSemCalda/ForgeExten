@@ -44,6 +44,7 @@ void open_api(sol::state &lua, Loader &loader) {
     bind("machine", &Loader::machine);
     bind("rule", &Loader::rule);
     bind("scene", &Loader::scene);
+    bind("scenery", &Loader::scenery);
     bind("message", &Loader::message);
     bind("calendar", &Loader::calendar);
     bind("controls", &Loader::controls);

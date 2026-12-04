@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace forgeexten::script {
 
@@ -162,7 +163,7 @@ void Loader::machine(const sol::object &name_value,
         if (!is_identifier(state)) {
             fail(name + ".states: '" + state + "' must use a-z, 0-9 and _");
         }
-        result.states.push_back({state, {}, {}, {}, {}, false, {}, {}});
+        result.states.push_back({state, {}, {}, {}, {}, false, {}, {}, {}});
     }
     const auto state_id = [&](const sol::object &value,
                               const std::string &what) {
@@ -178,16 +179,31 @@ void Loader::machine(const sol::object &name_value,
     for (content::State &state : result.states) {
         const std::string what = name + "." + state.name;
         const Table body = read_table(take(states, state.name), what);
-        reject_unknown_keys(body, what,
-                            {"on", "when", "run", "done", "emit", "destroy"});
-        if (const auto destroy = take(body, "destroy"); !is_nil(destroy)) {
-            state.destroy = read_value(destroy, content::FieldType::boolean,
-                                       what + ".destroy") != 0.0f;
+        reject_unknown_keys(
+            body, what,
+            {"on", "when", "run", "done", "emit", "destroy", "settle"});
+        const auto settle = take(body, "settle");
+        {
+            const auto destroy = take(body, "destroy");
+            if (!is_nil(destroy) && !is_nil(settle)) {
+                fail(what + " cannot have both destroy and settle");
+            }
+            if (!is_nil(destroy)) {
+                state.destroy = read_value(destroy, content::FieldType::boolean,
+                                           what + ".destroy") != 0.0f;
+            }
+            if (!is_nil(settle)) {
+                // settling is a way of going
+                state.settle = read_value(settle, content::FieldType::boolean,
+                                          what + ".settle") != 0.0f;
+                state.destroy = state.settle;
+            }
             if (state.destroy &&
                 !(is_nil(take(body, "on")) && is_nil(take(body, "when")) &&
                   is_nil(take(body, "run")))) {
                 fail(what +
-                     ": a destroy state has no on, run or done, nor when");
+                     ": a destroy or settle state has no on, run or done, nor "
+                     "when");
             }
         }
         if (const auto on = take(body, "on"); !is_nil(on)) {
@@ -509,19 +525,150 @@ void Loader::contact(const sol::object &name_value,
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
     reject_unknown_keys(table, name, {"a", "b", "event"});
+    // a type of scenery stands for the entity it turns into when touched
+    std::optional<std::uint32_t> piece;
     const auto type = [&](const char *key) {
         const std::string text =
             read_string(take(table, key), name + "." + key);
-        const auto index = position_of(entities_, text);
-        if (!index) {
+        if (const auto index = position_of(entities_, text)) {
+            return std::size_t{*index};
+        }
+        const auto found = position_of(scenery_, text);
+        if (!found) {
             fail(name + "." + key + ": unknown entity '" + text + "'");
         }
-        return std::size_t{*index};
+        if (piece) {
+            fail(name + ": scenery does not move, so two of it do not touch");
+        }
+        piece = found;
+        const content::SceneryType &scenery = content.scenery[*found];
+        if (!scenery.becomes) {
+            fail(name + "." + key + ": " + text +
+                 " needs becomes to be touched");
+        }
+        return *scenery.becomes;
     };
     result.a = type("a");
+    const bool a_is_piece = piece.has_value();
     result.b = type("b");
+    if (piece) {
+        content.scenery[*piece].touched_by.push_back(a_is_piece ? result.b
+                                                                : result.a);
+    }
     result.event = event_id(read_name(take(table, "event"), name + ".event"));
     append(contacts_, content.contacts, std::move(result));
+}
+
+void Loader::scenery(const sol::object &name_value,
+                     const sol::object &definition) {
+    content::SceneryType result;
+    result.name = new_name(scenery_, name_value, "scenery name");
+    const std::string &name = result.name;
+    if (position_of(entities_, name)) {
+        fail("'" + name + "' is already registered");
+    }
+    const Table table = read_table(definition, name);
+    reject_unknown_keys(table, name,
+                        {"look", "radius", "cell", "solid", "becomes"});
+    if (const auto look = take(table, "look"); !is_nil(look)) {
+        result.look = model_id(look, name + ".look");
+    }
+    const auto number = [&](const char *key) {
+        return read_value(take(table, key), content::FieldType::number,
+                          name + "." + key);
+    };
+    if (!is_nil(take(table, "radius"))) {
+        result.radius = number("radius");
+    }
+    if (!(result.radius > 0.0f && result.radius <= 1000.0f)) {
+        fail(name + ".radius must be more than 0 and at most 1000");
+    }
+    result.cell = number("cell");
+    if (!(result.cell >= 2.0f * result.radius && result.cell <= 10000.0f)) {
+        fail(name + ".cell must be at least twice the radius, at most 10000");
+    }
+    if (const auto solid = take(table, "solid"); !is_nil(solid)) {
+        result.solid = read_value(solid, content::FieldType::boolean,
+                                  name + ".solid") != 0.0f;
+    }
+    if (const auto becomes = take(table, "becomes"); !is_nil(becomes)) {
+        const std::string type = read_string(becomes, name + ".becomes");
+        const auto index = position_of(entities_, type);
+        if (!index) {
+            fail(name + ".becomes: unknown entity '" + type + "'");
+        }
+        const auto body = position_of(components_, content::body_component);
+        const content::EntityType &entity = content.entities[*index];
+        const auto held =
+            body ? std::ranges::find(entity.components, *body,
+                                     &content::ComponentValues::component)
+                 : entity.components.end();
+        // field 0 of engine:body is the radius: the entity must be touched
+        // where the piece was
+        if (held == entity.components.end() ||
+            !(held->values[0] >= result.radius)) {
+            fail(name + ".becomes: " + type + " needs " +
+                 std::string(content::body_component) +
+                 " with a radius at least as large");
+        }
+        result.becomes = *index;
+    }
+    append(scenery_, content.scenery, std::move(result));
+}
+
+std::vector<content::SceneryLayer>
+Loader::read_layers(const sol::object &value, const std::string &what) {
+    std::vector<content::SceneryLayer> layers;
+    for (const auto &item : read_list(value, what)) {
+        const Table entry = read_table(item, what);
+        reject_unknown_keys(
+            entry, what,
+            {"type", "x", "y", "z", "width", "depth", "density", "seed"});
+        content::SceneryLayer layer;
+        const std::string type =
+            read_string(take(entry, "type"), what + ".type");
+        const auto index = position_of(scenery_, type);
+        if (!index) {
+            fail(what + ".type: unknown scenery '" + type + "'");
+        }
+        layer.type = *index;
+        const auto number = [&](const char *key, float low, float high,
+                                float otherwise) {
+            const auto given = take(entry, key);
+            const float read =
+                is_nil(given) ? otherwise
+                              : read_value(given, content::FieldType::number,
+                                           what + "." + key);
+            if (!(read >= low && read <= high)) {
+                fail(what + "." + key + " must be from " + std::to_string(low) +
+                     " to " + std::to_string(high));
+            }
+            return read;
+        };
+        // bodies are looked at within a million meters of the middle
+        constexpr float far = 500000.0f;
+        const float missing = std::numeric_limits<float>::quiet_NaN();
+        layer.x = number("x", -far, far, 0.0f);
+        layer.y = number("y", -far, far, 0.0f);
+        layer.z = number("z", -far, far, 0.0f);
+        layer.width = number("width", 0.001f, far, missing);
+        layer.depth = number("depth", 0.001f, far, missing);
+        layer.density = number("density", 0.0f, 1.0f, missing);
+        const float seed = number("seed", 0.0f, 16777215.0f, 0.0f);
+        if (seed != std::floor(seed)) {
+            fail(what + ".seed must be a whole number");
+        }
+        layer.seed = static_cast<std::uint32_t>(seed);
+        const float cell = content.scenery[layer.type].cell;
+        if (std::uint64_t{content::cells_along(layer.width, cell)} *
+                content::cells_along(layer.depth, cell) >
+            content::max_scenery_cells) {
+            fail(what + ": " + type + " would need more than " +
+                 std::to_string(content::max_scenery_cells) + " cells");
+        }
+        layers.push_back(layer);
+    }
+    return layers;
 }
 
 void Loader::check_bodies() {
@@ -772,11 +919,19 @@ void Loader::scene(const sol::object &name_value,
     result.name = new_name(scenes_, name_value, "scene name");
     const std::string &name = result.name;
     const Table table = read_table(definition, name);
-    reject_unknown_keys(table, name, {"entities", "events"});
+    reject_unknown_keys(table, name, {"entities", "events", "scenery"});
+    if (const auto layers = take(table, "scenery"); !is_nil(layers)) {
+        result.scenery = read_layers(layers, name + ".scenery");
+    }
     const std::string entities = name + ".entities";
     // the names of this scene, so that finding one does not scan them all
     NameIndex locals;
-    for (const auto &value : read_list(take(table, "entities"), entities)) {
+    // a scene of scenery alone needs no entities
+    const auto listed = take(table, "entities");
+    const std::vector<sol::object> none;
+    for (const auto &value : is_nil(listed) && !result.scenery.empty()
+                                 ? none
+                                 : read_list(listed, entities)) {
         const Table entry = read_table(value, entities);
         reject_unknown_keys(entry, entities, {"name", "type", "values"});
         const std::string local =

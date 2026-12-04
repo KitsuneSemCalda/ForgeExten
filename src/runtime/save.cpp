@@ -164,6 +164,42 @@ std::vector<std::uint8_t> Game::save() {
         put_optional(out, emission.value);
         put_optional(out, emission.value2);
     }
+    // the scenery: only the cells that are not as their seed makes them, and
+    // which entities came from a cell. Content without scenery has no part.
+    if (!content_.scenery.empty()) {
+        put(out, scenery_.size(), 4);
+        for (const Scenery &layer : scenery_) {
+            put(out, layer.scene(), 4);
+            put(out, layer.index(), 4);
+            const std::size_t count_at = out.size();
+            put(out, 0, 4);
+            std::uint32_t count = 0;
+            for (std::uint32_t cell = 0; cell < layer.cells(); ++cell) {
+                if (layer.has(cell) != layer.generated(cell)) {
+                    put(out, cell, 4);
+                    ++count;
+                }
+            }
+            for (int i = 0; i < 4; ++i) {
+                out[count_at + static_cast<std::size_t>(i)] =
+                    static_cast<std::uint8_t>(count >> (8 * i));
+            }
+        }
+        std::vector<std::uint32_t> came;
+        for (const std::uint32_t index : live) {
+            const Origin &origin = origin_[index];
+            if (origin.piece.layer != no_layer &&
+                origin.generation == world_.generation(index)) {
+                came.push_back(index);
+            }
+        }
+        put(out, came.size(), 4);
+        for (const std::uint32_t index : came) {
+            put(out, index, 4);
+            put(out, origin_[index].piece.layer, 4);
+            put(out, origin_[index].piece.cell, 4);
+        }
+    }
     out.insert(out.end(), std::begin(end_mark), std::end(end_mark));
     return out;
 }
@@ -430,6 +466,74 @@ Game::restore(std::span<const std::uint8_t> bytes) {
         emission.entity = ecs::Entity{index, generation};
         instanced.push_back(emission);
     }
+    struct SavedLayer {
+        std::uint32_t scene, index, cells;
+        std::vector<std::uint32_t> changed;
+    };
+    struct SavedOrigin {
+        std::uint32_t entity;
+        Piece piece;
+    };
+    std::vector<SavedLayer> layers;
+    std::vector<SavedOrigin> came;
+    if (!content_.scenery.empty()) {
+        // every layer of every scene that was loaded, once
+        std::size_t expected = 0;
+        for (std::size_t scene = 0; scene < scenes; ++scene) {
+            if (loaded[scene] != 0) {
+                expected += content_.scenes[scene].scenery.size();
+            }
+        }
+        if (in.get(4) != expected || in.bad) {
+            return fail("a saved game that is damaged");
+        }
+        for (std::size_t n = 0; n < expected; ++n) {
+            SavedLayer layer;
+            layer.scene = static_cast<std::uint32_t>(in.get(4));
+            layer.index = static_cast<std::uint32_t>(in.get(4));
+            if (in.bad || layer.scene >= scenes || loaded[layer.scene] == 0 ||
+                layer.index >= content_.scenes[layer.scene].scenery.size() ||
+                std::ranges::any_of(layers, [&](const SavedLayer &other) {
+                    return other.scene == layer.scene &&
+                           other.index == layer.index;
+                })) {
+                return fail("a saved game that is damaged");
+            }
+            const content::SceneryLayer &made =
+                content_.scenes[layer.scene].scenery[layer.index];
+            const float size = content_.scenery[made.type].cell;
+            layer.cells = content::cells_along(made.width, size) *
+                          content::cells_along(made.depth, size);
+            const std::uint64_t count = in.get(4);
+            if (in.bad || count > layer.cells || count * 4 > bytes.size()) {
+                return fail("a saved game that is damaged");
+            }
+            for (std::uint64_t i = 0; i < count; ++i) {
+                const auto cell = static_cast<std::uint32_t>(in.get(4));
+                if (in.bad || cell >= layer.cells) {
+                    return fail("a saved game that is damaged");
+                }
+                layer.changed.push_back(cell);
+            }
+            layers.push_back(std::move(layer));
+        }
+        const std::uint64_t count = in.get(4);
+        if (in.bad || count > live_count) {
+            return fail("a saved game that is damaged");
+        }
+        for (std::uint64_t n = 0; n < count; ++n) {
+            SavedOrigin origin;
+            origin.entity = static_cast<std::uint32_t>(in.get(4));
+            origin.piece.layer = static_cast<std::uint32_t>(in.get(4));
+            origin.piece.cell = static_cast<std::uint32_t>(in.get(4));
+            if (in.bad || origin.entity >= capacity ||
+                origin.piece.layer >= layers.size() ||
+                origin.piece.cell >= layers[origin.piece.layer].cells) {
+                return fail("a saved game that is damaged");
+            }
+            came.push_back(origin);
+        }
+    }
     char end[4];
     for (char &c : end) {
         c = static_cast<char>(in.get(1));
@@ -477,6 +581,16 @@ Game::restore(std::span<const std::uint8_t> bytes) {
             }
         }
         names_[saved.index] = {text, saved.from_scene, saved.type};
+    }
+    for (const SavedLayer &saved : layers) {
+        Scenery &layer =
+            scenery_.emplace_back(content_, saved.scene, saved.index);
+        for (const std::uint32_t cell : saved.changed) {
+            layer.set(cell, !layer.generated(cell));
+        }
+    }
+    for (const SavedOrigin &saved : came) {
+        origin_[saved.entity] = {generations[saved.entity], saved.piece};
     }
     now_ = tick;
     loaded_ = std::move(loaded);

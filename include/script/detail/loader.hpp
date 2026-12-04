@@ -42,6 +42,9 @@ class Loader {
 
     void scene(const sol::object &name_value, const sol::object &definition);
 
+    // Things kept as a bit a cell until something touches them.
+    void scenery(const sol::object &name_value, const sol::object &definition);
+
     void message(const sol::object &event, const sol::object &text);
     // Changes the message of an event of a dependency.
     void override_message(const sol::object &event, const sol::object &text);
@@ -77,7 +80,7 @@ class Loader {
   private:
     NameIndex components_, entities_, systems_, machines_, rules_, scenes_,
         events_, models_, texts_, messages_, activities_, roles_, contacts_,
-        zones_;
+        zones_, scenery_;
     // the neighbors and exits of each zone, by name until all are registered
     struct ZoneLinks {
         std::vector<std::string> neighbors;
@@ -127,6 +130,9 @@ class Loader {
                        About about) const;
     content::Choice read_choice(const sol::object &value,
                                 const std::string &what);
+    // The layers of the `scenery` key of a scene.
+    std::vector<content::SceneryLayer> read_layers(const sol::object &value,
+                                                   const std::string &what);
     // Bodies need a position, and contacts need bodies that hear them.
     void check_bodies();
     // The entity of the controls must hear the events of its keys.

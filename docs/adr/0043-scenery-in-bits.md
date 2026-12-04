@@ -1,7 +1,7 @@
 # 0043. Scenery as bits
 
 - Date: 2026-12-03
-- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). A is planned, and its Lua API waits for approval.
+- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). The user approved the design of A; its first stage, A1 (content, runtime, save), is implemented, tested and measured. A2 (drawing) and A3 (network) are not.
 - Part of [ADR 0041](0041-continuous-floors.md).
 
 ## Context
@@ -43,7 +43,29 @@ A fixed body costs every tick because `resolve_bodies` puts every body in the gr
 - One piece for each cell of a layer, at its middle, with an offset taken from the cell's number so that it does not look like a grid.
 - Rules and events that reach every entity do not reach scenery.
 
-## Design of A (planned, waiting for approval)
+## A1, as built
+
+Approved by the user: `register.scenery`, a piece turns only when a contact asks for it, and `settle` gives it back.
+
+Two things differ from the outline below:
+
+- A piece that turns does not push in that tick. A push would part the two, and the contact would never be told.
+- The save format keeps its version: the part for scenery is written only by content that has scenery, so older saves still load. The fingerprint covers the types and layers.
+
+Also: `becomes` needs a body at least as large as the piece; only moving bodies meet scenery; an entity the host destroys leaves its cell empty; an entity handed to another zone forgets its cell; saving reads every cell of every layer.
+
+Measured (same machine and load as above, one run), a million pieces on 2 m cells:
+
+| movers | without scenery | with scenery | with entities, after ADR 0044 |
+| ---: | ---: | ---: | ---: |
+| 10 000 | 0.8 ms, 3 MB | 1.2 ms, 4 MB | 15.3 ms, 145 MB |
+| 100 000 | 10.3 ms, 20 MB | 14.3 ms, 21 MB | 50.9 ms, 175 MB |
+
+A save took 18 and 29 ms, nearly all of it for the movers' own bytes.
+
+Tested in `tests/runtime/test_scenery.cpp`: same seed same layer, each piece inside its cell, pushing, turning, settling and destroying, a save restored and cut at every length, and the boot errors. Not tested: scenery with zones or a server.
+
+## Design of A
 
 **Content.** A scenery type (look, radius, cell size, solid) and, in a scene, layers of it over a rectangle with a density and a seed.
 
