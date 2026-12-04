@@ -6,7 +6,7 @@ description: Diagnose a ForgeExten game - boot errors from Lua registration or p
 # Debugging a ForgeExten game
 
 ```sh
-ForgeExten run [--debug] [--window] [--ticks N] [packages directory]    # default directory: ./packages
+ForgeExten run [--debug] [--window] [--ticks N] [--load file] [--save file] [packages directory]    # default directory: ./packages
 ```
 
 Without `--ticks` the world never stops (60 ticks per second); as an agent always pass `--ticks N`.
@@ -19,6 +19,14 @@ Without `--ticks` the world never stops (60 ticks per second); as an agent alway
 - `--debug` adds, for a targeted entity, an emitting one and a spawned one, `name state=...` and one line per component. It also prints `rule name sends event`. It does not print every tick, nor state changes that emit nothing.
 
 `--window` opens a window on the user's screen and needs Vulkan 1.3, so do not use it as an agent unless asked. `the system gave N bytes of receive buffer, not M` is a warning of `serve`: the system caps the buffer (`net.core.rmem_max` on Linux), harmless with few players. `serve failed: ...` and `join failed: ...` are boot errors of the network (a port in use, no controls in the game, a host that cannot be found); `the server refused: reason 2` means the game of the client is not the game of the server (load the same packages); `no answer from host:port` means nothing is listening; reason 5 is that the zone does not take new players (join the first one), and reason 4 that the process was not told to expect that player (the process that sent it, or the time, ran out). `the game has zones: say which one with --zone` and `a zone needs --link-key` are about starting a process of a world with zones. `no window: ...` means video or Vulkan could not start, or a model could not be read (`model <path> ...` says why); run without it. A missing model file stops the boot even without a window; its content is only read with one. With `--debug`, `vulkan: ...` warnings are validation messages, which are engine bugs.
+
+## Warnings while running
+
+- `entity capacity N exceeded, growing to M`: more entities than the room made at boot.
+- `instance capacity N exceeded, growing to M`: a window has more things to draw than the room it had. With scenery this can show once or twice without anything being wrong.
+- `too many bodies close together`, `too many fixed bodies close together`, `too much scenery close to the bodies`: a crowd past the limits of a tick; some touches or pushes are lost. Spread them out, or give scenery a larger `cell`.
+- `cannot write ...` / `cannot read ...`: the file of `--save` or `--load`.
+- `lost the server` (`join`): the connection ended.
 
 ## Boot errors
 
@@ -40,5 +48,6 @@ Check in this order, using the log:
 8. A reaction repeats unexpectedly: `emit` fires every time the state is entered. A missing second reaction: an event reaches the rules once a tick; several emissions before that count as one, and a later one is answered on the next tick. A state that never shows: a condition held as it was entered and moved the entity on.
 9. Systems run after the states, in registration order.
 10. `entity capacity ... exceeded` again and again: something is spawned and never destroyed.
+11. Scenery that never reacts: there must be `becomes` and a contact naming the scenery, the other type must have a body that is not `fixed`, and the machine of `becomes` must hear the event. The piece turns at the end of the tick, so the reaction starts on the next.
 
 If the content is right and the engine still behaves wrongly, reduce it to the smallest package that shows the problem and report it as an engine bug. Do not work around it silently.

@@ -1,6 +1,6 @@
 ---
 name: forgeexten-game
-description: Create a ForgeExten game or mod and organize its packages - folder layout, package.lua manifest, dependencies, load order, namespaces and overriding another package's entities. Use when starting a game, adding a package or mod, or splitting content into files.
+description: Create a ForgeExten game or mod and organize its packages - folder layout, package.lua manifest, dependencies, load order, namespaces and overriding another package's entities - and run it, save it, or serve it to players. Use when starting a game, adding a package or mod, splitting content into files, or running a server and joining it.
 ---
 
 # ForgeExten games and packages
@@ -15,10 +15,11 @@ ForgeExten run --ticks 600  # runs 600 ticks at once and stops
 ForgeExten run --window     # draws it; with register.controls, `run` makes one entity of that type for you to move
 ForgeExten run --save a.sav # also saves the game now and then and at the end (--save-every SECONDS)
 ForgeExten run --load a.sav # goes on from a saved game of the same packages
-ForgeExten play             # plays a role, asking choices in the terminal
+ForgeExten play             # plays a role, asking choices in the terminal (--role NAME)
+ForgeExten skills install   # installs the skills of this version for agents (~/.claude/skills)
 ForgeExten licenses         # prints the license of the embedded font
 ForgeExten serve            # runs the world and lets players join (port 7777, this machine only)
-ForgeExten join 127.0.0.1   # joins a server as a player; --window to draw it
+ForgeExten join 127.0.0.1   # joins a server as a player (host or host:port); --window to draw it
 ```
 
 ```
@@ -59,6 +60,24 @@ The owner must be in `depends`. An override changes fields or adds components; i
 
 Each package has its own Lua state: globals are not shared between packages. Only `math`, `string`, `table` and the base functions exist; there is no `require`, `io`, `os`, `load` or `dofile`.
 
+## Server and players
+
+`serve` runs the world in real time; each player that joins gets one entity of the type that `register.controls` names, at the position that type starts with, and the keys go to it.
+
+- `--port N` (7777), `--max-players N` (64), `--public` to let other machines in. There is no encryption or login.
+- `--receive-buffer KiB` (4096) is the room for what players send between two ticks. If the server warns that the system gave less, raise the limit of the system (`net.core.rmem_max` on Linux), or messages are lost with many players.
+- `--save` and `--load` work as in `run`. A server that loads a game forgets the entities of the players of the run before. A saved game is refused if the packages changed names (components, fields, entities, machines, states, events) or scenery.
+- Server and clients must be the same version of ForgeExten and load the same packages.
+
+What a client gets and does:
+
+- Every three ticks, the entities within 60 meters of its player, at most 64: their type, state and position. No field values.
+- The scenery layers, and the cells that changed within 60 meters.
+- It runs no world of its own, has no hud, shows no messages and is asked no choices. `join` without a window only logs `joined as N` and, each second, `N things near, tick T`.
+- `join --window` draws what it was told and sends the keys.
+
+A game with `register.zone` runs one process for each zone: `serve --zone NAME --link-key SECRET --link-port N --peer ZONE=LINKHOST:LINKPORT,CLIENTHOST:CLIENTPORT` (one `--peer` for each other zone; the second pair is where players are told to go; `--link-public` to let other machines link). Players start in the first zone; they go from one to another when their entity emits an exit. The processes trust each other by the shared key and nothing is encrypted: use a private network.
+
 ## Not available yet
 
-Audio does not exist. A server (`serve`) runs the world in real time and each player that joins gets one entity of the type that `register.controls` names, at the position that type starts with; keys go to it and each player is told, three ticks apart, what is within 60 meters of it (at most 64 things). `serve --receive-buffer KiB` (4096 by default) is the room for what players send between two ticks; if the server warns that the system gave less, raise the limit of the system (`net.core.rmem_max` on Linux), or messages are lost with many players. `serve` takes `--save` and `--load` too; a server that loads a game forgets the entities of the players of the run before. A saved game is refused if the packages changed names (components, fields, entities, machines, states, events). A game with `register.zone` runs one process for each zone: `serve --zone NAME --link-key SECRET --link-port N --peer ZONE=LINKHOST:LINKPORT,CLIENTHOST:CLIENTPORT` (one `--peer` for each other zone; the second pair is where players are told to go). Players start in the first zone; they go from one to another when their entity emits an exit. The processes trust each other by the shared key and nothing is encrypted: use a private network. A client (`join`) runs no world of its own and has no hud. Use `--public` only to let other machines in: there is no encryption or login. Input is the choices of `play` in the terminal and, in `ForgeExten run --window`, the keys of `register.controls`. A game today is a world of scripted scenes that logs to the terminal, and `ForgeExten run --window` draws it, with a camera and lines of text if the content registers them. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.
+Audio does not exist. Input is the choices of `play` and, in a window, the keys of `register.controls`; there is no mouse. A game is a world that logs to the terminal and that a window draws, with a camera and lines of text if the content registers them. Models go in `packages/<name>/models/*.glb` (see the `forgeexten-content` skill). Do not create folders or formats for anything else.

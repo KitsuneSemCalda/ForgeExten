@@ -1,6 +1,6 @@
 ---
 name: forgeexten-content
-description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, round bodies that touch and push, a camera and text on the screen, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
+description: Add or change content of a ForgeExten game in Lua - components, entities, state machines, world rules (send, spawn, scene), systems, scenes, 3D models (look) and positions the keys of a player, round bodies that touch and push, scenery (many alike things that stand still), a camera and text on the screen, log messages, roles, zones, and the built-in move, set, add and step behaviors. Use when working in a game with packages/<name>/package.lua and init.lua and the user wants new objects, rules or events.
 ---
 
 # ForgeExten content
@@ -194,7 +194,7 @@ register.rule("demo:hit_lands", { on = "demo:swung", send = "demo:struck", to = 
 
 ## Controls
 
-`register.controls(name, { entity, keys })` says which entity a player controls and what its keys do. Only `ForgeExten run --window` reads the keyboard. One per game.
+`register.controls(name, { entity, keys })` says which entity a player controls and what its keys do. Only a window reads the keyboard: `ForgeExten run --window` and `ForgeExten join --window`. One per game.
 
 ```lua
 register.component("demo:walk", { speed = 4, forward = 1 })
@@ -226,7 +226,7 @@ register.controls("demo:keys", {
 - Key names: `a` to `z`, `0` to `9`, `space`, `left`, `right`, `up`, `down`, `shift`, `ctrl`, `enter`, `escape`.
 - Events reach the entity at the tick after the key, as from outside: rules do not answer them through `emitter` or `carried`, since nobody emitted them.
 - An entity has one machine, so two keys held together need states for the pair (`forward_left`) or a second entity. This is the cost of keys as events.
-- `play` and `run` without a window have no keys.
+- `play`, and `run` or `join` without a window, have no keys.
 
 ## Bodies and contacts
 
@@ -263,7 +263,16 @@ register.contact("demo:bump", { a = "demo:fighter", b = "demo:fighter", event = 
 
 ## Scenery
 
-Trees, rocks and walls that stand still and are alike are not entities: they are scenery, one bit for each cell, so millions cost little. `register.scenery(name, { look, radius, cell, solid, becomes })` makes a type; `cell` (meters, at least twice `radius`) is the room of one piece, `solid` pushes bodies out. A scene fills rectangles with it: `scenery = { { type, x, y, z, width, depth, density, seed } }` (`x`, `z` are a corner, `density` the part of the cells with a piece; the same seed gives the same places). Scenery has no machine, fields or events. To make it react, give it `becomes`, an entity type with `engine:body` (radius at least the piece's), and `register.contact` between a moving type and the scenery name: the touched piece turns into that entity at the end of the tick, and the contact is told from the next. Without such a contact it only pushes. A state with `destroy = true` leaves the cell empty; `settle = true` gives the cell its piece back. Register the entity of `becomes` before the scenery, and the scenery before the contacts and scenes that name it. The window draws the pieces near the camera, or from the start of each layer without one (at most 65536 at once): the model of `look`, or a cube as wide as the piece. A server tells each client the layers that are in the world and, near its player (`--radius`), the cells that changed; the client makes the rest from its own copy of the packages.
+Trees, rocks and walls that stand still and are alike are not entities: they are scenery, one bit for each cell, so millions cost little.
+
+- `register.scenery(name, { look, radius, cell, solid, becomes })` makes a type. `radius` is of one piece; `cell` (meters, at least twice `radius`) is the room it takes; `solid` pushes bodies out.
+- A scene fills rectangles with it: `scenery = { { type, x, y, z, width, depth, density, seed } }`. `x`, `z` are a corner, `density` is the part of the cells with a piece, and the same seed gives the same places.
+- Scenery has no machine, fields or events, and rules that reach every entity do not reach it. Only bodies that are not `fixed` meet it.
+- To make it react, give it `becomes`, an entity type with `engine:body` (radius at least the piece's), and `register.contact` between a moving type and the scenery name: the touched piece turns into that entity at the end of the tick, and the contact is told from the next. Without such a contact it only pushes.
+- In that entity, a state with `destroy = true` leaves the cell empty; `settle = true` gives the cell its piece back.
+- Order: the entity of `becomes`, then the scenery, then the contacts and scenes that name it.
+- A window draws the pieces near the camera, or from the start of each layer without one (at most 65536 at once): the model of `look`, or a cube as wide as the piece.
+- A server tells each client which layers are in the world and which cells changed within 60 meters of its player; the client makes the rest from its own copy of the packages.
 
 ```lua
 register.machine("demo:stump_logic", {
@@ -289,7 +298,7 @@ register.scene("demo:forest", {
 
 ## Camera
 
-`register.camera(name, { follow, range })` makes the window's camera follow the first entity, by index, of the type `follow` (it needs `engine:position`) and show `range` meters around it, from 1 to 10000, 10 if left out. One per game. Without it, or while no entity of the type exists, the camera shows everything that has been drawn. The view is the same fixed one, from above and in front. Only `run --window` has a camera.
+`register.camera(name, { follow, range })` makes the window's camera follow the first entity, by index, of the type `follow` (it needs `engine:position`) and show `range` meters around it, from 1 to 10000, 10 if left out. One per game. Without it, or while no entity of the type exists, the camera shows everything that has been drawn. The view is the same fixed one, from above and in front. In `join --window` the camera follows the entity of that player, whatever `follow` says, and a game without a camera shows everything received.
 
 ```lua
 register.camera("demo:camera", { follow = "demo:walker", range = 14 })
@@ -297,7 +306,7 @@ register.camera("demo:camera", { follow = "demo:walker", range = 14 })
 
 ## Hud
 
-`register.hud(name, { entity, lines })` shows lines of text in the top left corner of the window, about the first entity, by index, of the type `entity`, which needs a machine. One per game. Each line is written like a message: `{field}` is replaced by that field's value now and `{field%}` by the value times 100, from 1 to 8 lines of at most 160 bytes, each field in exactly one component of the entity. Only `run --window` shows it, and nothing shows while no entity of the type exists.
+`register.hud(name, { entity, lines })` shows lines of text in the top left corner of the window, about the first entity, by index, of the type `entity`, which needs a machine. One per game. Each line is written like a message: `{field}` is replaced by that field's value now and `{field%}` by the value times 100, from 1 to 8 lines of at most 160 bytes, each field in exactly one component of the entity. Only `run --window` shows it (`join --window` does not), and nothing shows while no entity of the type exists.
 
 ```lua
 register.hud("demo:hud", { entity = "demo:walker", lines = { "Step: {speed}", "Position z: {z}" } })
@@ -370,7 +379,7 @@ register.zone("demo:upper", { scene = "demo:field", neighbors = { "demo:ground" 
 
 ## Appearance
 
-Only `ForgeExten run --window` draws. Lua names a model; C++ reads it.
+Only `ForgeExten run --window` and `ForgeExten join --window` draw. Lua names a model; C++ reads it.
 
 - A model is a binary glTF 2.0 `.glb` with everything inside: triangle meshes, node transforms, base color and a PNG base color texture (at most 4096 pixels a side). Animations, other material properties, external files, sparse or compressed data and required extensions are not supported. Units are meters, +Y up.
 - `engine:position` is the one component the engine defines, with fields `x`, `y`, `z`. Use it without registering it: `components = { ["engine:position"] = { x = -4 } }`. Systems and states can `move` it. Without it, an entity stands in an automatic grid.
