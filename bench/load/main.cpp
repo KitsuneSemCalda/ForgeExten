@@ -1,11 +1,13 @@
 // How many players one server process carries: a real server and real ENet
 // clients on loopback, the clients in a process of their own. Linux only.
 //   xmake f -m release && xmake build load &&
-//   xmake run load PLAYERS [THINGS [off|still|cut]]
+//   xmake run load PLAYERS [THINGS [off|still|cut|hud|talk]]
 // PLAYERS join (half of them walking) a world of THINGS solid entities. With
 // `still` there is scenery that nothing touches; with `cut` the players have a
-// body and fell the trees they walk into, which grow back. Nothing here is part
-// of `xmake test`.
+// body and fell the trees they walk into, which grow back. With `hud` every
+// player has a hud with a number that changes every tick; with `talk` each
+// thing says a message whenever it starts to fall. Nothing here is part of
+// `xmake test`.
 
 #include "net/client.hpp"
 #include "net/server.hpp"
@@ -76,6 +78,19 @@ register.entity("b:player", {
     components = { ["engine:position"] = {}, ["b:walk"] = {} },
     machine = "b:walker",
 })
+)";
+
+const std::string watcher_text = R"(
+register.component("b:count", { value = 0, top = 1000000000, speed = 60 })
+register.entity("b:player", {
+    components = { ["engine:position"] = {}, ["b:walk"] = {}, ["b:count"] = {} },
+    machine = "b:walker",
+})
+register.system("b:counting", {
+    with = { count = "b:count" },
+    run = behavior.move { value = "count.value", to = "count.top", speed = "count.speed" },
+})
+register.hud("b:hud", { entity = "b:player", lines = { "Count {value}", "At {z}" } })
 )";
 
 const std::string cutter_text = R"(
@@ -195,8 +210,10 @@ int main(int argc, char **argv) {
     const std::string_view scenery = argc == 4 ? argv[3] : "off";
     if (argc < 2 || argc > 4 || !number(argv[1], 4000, count) || count == 0 ||
         (argc >= 3 && !number(argv[2], 4'000'000, things)) ||
-        (scenery != "off" && scenery != "still" && scenery != "cut")) {
-        spdlog::error("usage: load PLAYERS(1-4000) [THINGS [off|still|cut]]");
+        (scenery != "off" && scenery != "still" && scenery != "cut" &&
+         scenery != "hud" && scenery != "talk")) {
+        spdlog::error(
+            "usage: load PLAYERS(1-4000) [THINGS [off|still|cut|hud|talk]]");
         return 1;
     }
     // each client has a socket of its own
@@ -208,10 +225,21 @@ int main(int argc, char **argv) {
 
     const float side =
         std::sqrt(static_cast<float>(std::max(things, count)) / density);
+    const bool planted = scenery == "still" || scenery == "cut";
     std::string text = content_text;
-    text += scenery == "cut" ? cutter_text : player_text;
+    if (scenery == "talk") {
+        // whoever starts to fall says so
+        const std::string_view falling = "falling = { run";
+        text.replace(text.find(falling), falling.size(),
+                     "falling = { emit = 'b:fell_down', run");
+        text += "register.message('b:fell_down', 'A thing falls from "
+                "{value}.')\n";
+    }
+    text += scenery == "cut"   ? cutter_text
+            : scenery == "hud" ? watcher_text
+                               : player_text;
     text += controls_text;
-    if (scenery != "off") {
+    if (planted) {
         if (scenery == "still") {
             text += "register.scenery('b:tree', { cell = 2 })\n";
         }
@@ -223,7 +251,7 @@ int main(int argc, char **argv) {
     }
     runtime::Game game(script::load_script(text),
                        things + count + (scenery == "cut" ? most_stumps : 0));
-    if (scenery != "off") {
+    if (planted) {
         game.load(0);
     }
     const auto &types = game.content().entities;
@@ -345,7 +373,17 @@ int main(int argc, char **argv) {
                  static_cast<double>(after.bytes - before.bytes) / seconds /
                      1e6,
                  server.malformed());
-    if (scenery != "off") {
+    if (scenery == "hud" || scenery == "talk") {
+        const bool hud = scenery == "hud";
+        const auto messages =
+            hud ? after.huds - before.huds : after.news - before.news;
+        // the payload of one: two numbers of a hud, or one of a message
+        const double each = hud ? 2 + 2 * 4 : 14 + 4;
+        spdlog::info("{}: {:.0f} messages/s, {:.2f} MB/s", scenery,
+                     static_cast<double>(messages) / seconds,
+                     static_cast<double>(messages) * each / seconds / 1e6);
+    }
+    if (planted) {
         const auto chunks = after.chunks - before.chunks;
         std::size_t changed = 0;
         for (const runtime::Scenery &layer : game.scenery()) {

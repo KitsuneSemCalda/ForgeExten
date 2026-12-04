@@ -1,7 +1,7 @@
 # 0046. The hud of a client is told as values
 
 - Date: 2026-12-03
-- Status: implemented and tested over loopback; the user chose values over text. Not seen in a real window, traffic and server cost not measured.
+- Status: implemented and tested over loopback; the user chose values over text. Measured under load. Not seen in a real window.
 
 ## Context
 
@@ -24,6 +24,17 @@ The server sends the written lines: simpler for the client, larger messages (up 
 ## Tested
 
 `tests/net/test_hud_net.cpp`: the message and every truncation, two players with their own values, nothing sent for a change that cannot be seen, an entity that is gone, a hud of another type, fixed text, no hud.
+
+## Measured
+
+`xmake run load PLAYERS 27500 hud` ([ADR 0042](0042-load-generator.md)): i5-1135G7, release, loopback, two runs. Every player has a hud with a number that changes every tick, the worst case: 20 messages a second each.
+
+| players | all, mean ms: without, with | hud messages/s | their payload | ticks/s |
+| ---: | --- | ---: | ---: | ---: |
+| 1000 | 8.2, 8.3 to 8.4 | 20 000 | 0.20 MB/s | 60 |
+| 2000 | 12.5 to 12.6, 13.6 to 13.7 | 40 000 | 0.40 MB/s | 60 |
+
+ENet headers and acknowledgements are not counted.
 
 ## Revisit when
 

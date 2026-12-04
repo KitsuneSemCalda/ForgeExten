@@ -43,7 +43,7 @@ With the server's receive buffer at 4 MB (measured in a copy first):
 
 With the change in the engine, 2000 players and 27 500 things, four runs: 12.2 to 13.6 ms on average, p99 from 16.5 to 28.6 ms, 6 to 64 ticks of 600 over budget, 60 ticks/s. 1000 players: 8.2 ms, p99 10.3. 3000: 58 ticks/s. 4000: 41 ticks/s, all joined. So **2000 is the edge, not a comfortable load**: the tail goes over the budget and varies from run to run.
 
-A third argument, `off`, `still` or `cut`, adds scenery; its results are in [ADR 0043](0043-scenery-in-bits.md). The tables above are `off`.
+A third argument adds something: `still` or `cut` scenery ([ADR 0043](0043-scenery-in-bits.md)), `hud` a hud for each player ([ADR 0046](0046-hud-for-clients.md)), `talk` messages ([ADR 0047](0047-messages-for-clients.md)); `off`, the default, nothing. The tables above are `off`.
 
 ## Not covered
 

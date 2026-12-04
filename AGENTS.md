@@ -167,7 +167,7 @@ xmake run ForgeExten join 127.0.0.1 tests/fixtures/arena/packages  # a player
 find include src tests bench -name '*.[ch]pp' | xargs clang-format --dry-run -Werror
 xmake f -m release && xmake build bench && xmake run bench  # timings, by hand
 xmake f -m release && xmake build load && xmake run load 1000  # players over loopback (ADR 0042)
-xmake run load 1000 27500 cut  # the same, felling scenery
+xmake run load 1000 27500 cut  # the same, felling scenery (or still, hud, talk)
 ```
 
 Current state: C++23, Lua 5.4, sol2 and doctest are configured ([ADR 0001](docs/adr/0001-build-and-dependencies.md)). Milestone 1A is implemented: a sparse set ECS ([ADR 0002](docs/adr/0002-ecs-storage.md)), content registered from Lua ([ADR 0004](docs/adr/0004-lua-described-content.md)), entity state machines with world rules ([ADR 0010](docs/adr/0010-machines-and-world-rules.md)) and a door demo in the terminal. The only input is the choices of `ForgeExten play`. The executable creates games, runs them and installs the skills ([ADR 0009](docs/adr/0009-games-and-skills.md)). `run --window` draws the entities as cubes with Vulkan-Hpp. Building needs `glslc` or `glslangValidator`, and the tests need a Vulkan 1.3 driver.

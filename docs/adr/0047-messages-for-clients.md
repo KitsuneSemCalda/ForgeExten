@@ -1,7 +1,7 @@
 # 0047. Messages for the players of a server
 
 - Date: 2026-12-04
-- Status: implemented and tested over loopback; the user chose who hears and where it is read. Not seen in a real window, traffic and server cost not measured.
+- Status: implemented and tested over loopback; the user chose who hears and where it is read. Measured under load. Not seen in a real window.
 
 ## Context
 
@@ -27,10 +27,21 @@ Only what is near (an entity without a place would never be heard); only the pla
 
 ## Limits
 
-- At each turn a player looks at everything that was said since its last one: many messages and many players cost their product. Not measured.
+- At each turn a player looks at everything that was said since its last one: many messages and many players cost their product.
 - A game with many positionless entities that talk tells everything to everybody.
 - The hud and the lines share the room for text of a frame; with a long hud the newest lines would be cut.
 - The fingerprint does not cover messages.
+
+## Measured
+
+`xmake run load PLAYERS 27500 talk`: i5-1135G7, release, loopback, two runs. The 27 500 things say a message each time they start to fall; players hear those within 60 m.
+
+| players | all, mean ms: without, with | news messages/s | their payload | ticks/s |
+| ---: | --- | ---: | ---: | ---: |
+| 1000 | 8.2, 9.0 | 83 000 | 1.5 MB/s | 60 |
+| 2000 | 12.5 to 12.6, 14.8 to 14.9 | 166 000 | 3.0 MB/s | 60 |
+
+With 2000 players about 170 to 185 ticks of 600 were over the budget, against 16 or 17 without. That is some 83 messages a second for each player, about half the limit of 8 a turn; how many were lost to the limit in a crowded turn was not counted. ENet headers and acknowledgements are not counted.
 
 ## Revisit when
 
