@@ -248,6 +248,19 @@ class Game {
     void apply_instanced(Emission emission);
     // Pushes solid bodies apart and tells the content which bodies touch.
     void resolve_bodies();
+    // The parts of resolve_bodies(): see ADR 0044.
+    struct Body;
+    using Ranges = std::array<std::pair<std::uint32_t, std::uint32_t>, 9>;
+    float collect_bodies(bool &fixed_changed);
+    void fill_grid(const std::vector<Body> &bodies, float cell,
+                   std::vector<std::uint32_t> &start,
+                   std::vector<std::uint32_t> &items) const;
+    std::size_t cells_around(const Body &body, float cell,
+                             const std::vector<std::uint32_t> &start,
+                             Ranges &ranges) const;
+    void tell_touch(const Body &one, const Body &other,
+                    std::vector<Touch> &out) const;
+    void find_fixed_touches(float cell);
 
     content::Content content_;
     ecs::World world_;
@@ -299,12 +312,19 @@ class Game {
         bool solid, fixed;
         std::uint32_t type;
     };
-    std::vector<Body> bodies_;
+    // those that move, made again each tick, and the fixed ones, which keep
+    // their grid until one of them changes
+    std::vector<Body> bodies_, fixed_;
     // the bucket of the cell of each body, sorted: where each bucket starts in
     // cell_items_, which holds positions in bodies_
     std::vector<std::uint32_t> cell_start_, cell_items_;
+    // the same for fixed_, with cells of fixed_cell_ meters: 0 to make it again
+    std::vector<std::uint32_t> fixed_start_, fixed_items_;
+    float fixed_cell_ = 0.0f;
     std::uint32_t cell_mask_ = 0;
     std::vector<Touch> touches_;
+    std::vector<Touch> fixed_touches_; // of two fixed bodies, told each tick
+    std::vector<char> in_contact_;     // per type: some contact names it
     std::uint64_t now_ = 0;
     std::vector<Name> names_;  // per entity index
     std::vector<char> loaded_; // per scene: has entered the world before

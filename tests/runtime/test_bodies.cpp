@@ -377,3 +377,108 @@ register.contact("t:clack", { a = "t:rock", b = "t:rock", event = "t:clacked" })
         CHECK(game.touches().size() == expected.size());
     }
 }
+
+TEST_CASE("fixed bodies keep telling and pushing as they come, move and go") {
+    const std::string yard = R"(
+register.machine("t:m", { initial = "a", states = { a = { on = { ["t:touched"] = "a" } } } })
+register.entity("t:post", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 1, solid = 1, fixed = 1 } },
+    machine = "t:m",
+})
+register.entity("t:ball", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 1, solid = 1 } },
+    machine = "t:m",
+})
+register.contact("t:lean", { a = "t:post", b = "t:post", event = "t:touched" })
+register.contact("t:hit", { a = "t:ball", b = "t:post", event = "t:touched" })
+)";
+    runtime::Game game(script::load_script(yard), 2); // grows
+    const auto position = content::find_named(game.content().components,
+                                              content::position_component)
+                              .value();
+    const auto put = [&](std::size_t type, float x) {
+        const ecs::Entity entity = game.spawn(type);
+        game.world().value(entity, position, 0) = x;
+        return entity;
+    };
+    const auto x = [&](ecs::Entity entity) {
+        return game.world().value(entity, position, 0);
+    };
+    const ecs::Entity one = put(0, 0.0f);
+    const ecs::Entity two = put(0, 1.0f);
+    for (int tick = 0; tick < 3; ++tick) {
+        game.tick();
+        // two posts that overlap are told each tick, and neither gives way
+        CHECK(game.touches().size() == 1);
+        CHECK(x(one) == 0.0f);
+        CHECK(x(two) == 1.0f);
+    }
+    game.world().value(two, position, 0) = 20.0f; // moved from outside
+    game.tick();
+    CHECK(game.touches().empty());
+    const ecs::Entity ball = put(1, 19.0f); // and the world grows
+    game.tick();
+    CHECK(game.touches().size() == 1);
+    CHECK(x(ball) == doctest::Approx(18.0f));
+    CHECK(x(two) == 20.0f);
+    REQUIRE(game.world().destroy(two));
+    game.world().value(ball, position, 0) = 19.0f;
+    game.tick();
+    CHECK(game.touches().empty()); // nothing is left where the post was
+    CHECK(x(ball) == 19.0f);
+}
+
+TEST_CASE("touches of moving and fixed bodies are those that overlap") {
+    const std::string yard = R"(
+register.machine("t:m", { initial = "a", states = { a = { on = { ["t:touched"] = "a" } } } })
+register.entity("t:post", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.5, fixed = 1 } },
+    machine = "t:m",
+})
+register.entity("t:ball", {
+    components = { ["engine:position"] = {}, ["engine:body"] = { radius = 0.5 } },
+    machine = "t:m",
+})
+register.contact("t:pp", { a = "t:post", b = "t:post", event = "t:touched" })
+register.contact("t:bb", { a = "t:ball", b = "t:ball", event = "t:touched" })
+register.contact("t:bp", { a = "t:ball", b = "t:post", event = "t:touched" })
+)";
+    constexpr std::uint32_t count = 200;
+    runtime::Game game(script::load_script(yard), count);
+    const auto position = content::find_named(game.content().components,
+                                              content::position_component)
+                              .value();
+    std::mt19937 random(9);
+    std::uniform_real_distribution<float> part(-12.0f, 12.0f);
+    std::vector<ecs::Entity> made;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        made.push_back(game.spawn(i % 2)); // none are solid: nothing is pushed
+    }
+    for (int layout = 0; layout < 50; ++layout) {
+        // the posts stay for some layouts, and move in the others
+        for (std::uint32_t i = 0; i < count; ++i) {
+            if (i % 2 == 1 || layout % 5 == 0) {
+                game.world().value(made[i], position, 0) = part(random);
+                game.world().value(made[i], position, 2) = part(random);
+            }
+        }
+        std::set<std::pair<std::uint32_t, std::uint32_t>> expected, told;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            for (std::uint32_t j = i + 1; j < count; ++j) {
+                if (std::hypot(game.world().value(made[i], position, 0) -
+                                   game.world().value(made[j], position, 0),
+                               game.world().value(made[i], position, 2) -
+                                   game.world().value(made[j], position, 2)) <
+                    1.0f) {
+                    expected.emplace(made[i].index, made[j].index);
+                }
+            }
+        }
+        game.tick();
+        for (const auto &touch : game.touches()) {
+            told.emplace(std::minmax(touch.a.index, touch.b.index));
+        }
+        CHECK(told == expected);
+        CHECK(game.touches().size() == expected.size());
+    }
+}

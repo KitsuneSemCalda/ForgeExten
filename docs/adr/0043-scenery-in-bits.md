@@ -1,7 +1,7 @@
 # 0043. Scenery as bits
 
 - Date: 2026-12-03
-- Status: proposed. Measured with a throwaway prototype; nothing is implemented and the Lua API below waits for approval.
+- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). A is planned, and its Lua API waits for approval.
 - Part of [ADR 0041](0041-continuous-floors.md).
 
 ## Context

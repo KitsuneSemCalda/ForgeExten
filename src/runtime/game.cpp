@@ -232,6 +232,16 @@ void Game::reserve_buffers() {
         cell_start_.resize(std::size_t{table} + 1);
         cell_mask_ = table - 1;
         touches_.reserve(std::size_t{max_touches_per_body} * capacity);
+        fixed_.reserve(capacity);
+        fixed_items_.resize(capacity);
+        fixed_start_.resize(std::size_t{table} + 1);
+        fixed_cell_ = 0.0f; // the table changed: the grid is made again
+        fixed_touches_.reserve(std::size_t{max_touches_per_body} * capacity);
+        in_contact_.assign(content_.entities.size(), 0);
+        for (const content::Contact &contact : content_.contacts) {
+            in_contact_[contact.a] = 1;
+            in_contact_[contact.b] = 1;
+        }
     }
     names_.resize(world_.capacity());
     told_.resize(world_.capacity());
@@ -656,13 +666,13 @@ void Game::apply_rules(content::EventId event) {
     }
 }
 
-void Game::resolve_bodies() {
-    touches_.clear();
-    if (!body_ || !position_) {
-        return;
-    }
+// Fills bodies_ with those that move and brings fixed_ up to date, saying
+// whether any fixed body came, went or changed. Returns the widest radius.
+float Game::collect_bodies(bool &fixed_changed) {
     bodies_.clear();
     float widest = 0.0f;
+    std::size_t kept = 0;
+    fixed_changed = false;
     const ecs::ComponentId required[] = {*body_, *position_};
     // fields of engine:body are radius, solid, fixed; of position x, y, z
     world_.each_rows(required, {}, [&](ecs::Entity entity, ecs::Rows rows) {
@@ -671,120 +681,234 @@ void Game::resolve_bodies() {
         const float radius = world_.column(*body_, 0)[body];
         const float x = world_.column(*position_, 0)[position];
         const float z = world_.column(*position_, 2)[position];
-        if (std::isfinite(radius) && std::isfinite(x) && std::isfinite(z) &&
-            radius > 0.0f && std::abs(x) < 1.0e6f && std::abs(z) < 1.0e6f) {
-            bodies_.push_back({entity, x, z, radius,
-                               world_.column(*body_, 1)[body] != 0.0f,
-                               world_.column(*body_, 2)[body] != 0.0f,
-                               names_[entity.index].type});
-            widest = std::max(widest, radius);
+        if (!(std::isfinite(radius) && std::isfinite(x) && std::isfinite(z) &&
+              radius > 0.0f && std::abs(x) < 1.0e6f && std::abs(z) < 1.0e6f)) {
+            return;
         }
+        const Body found{entity,
+                         x,
+                         z,
+                         radius,
+                         world_.column(*body_, 1)[body] != 0.0f,
+                         world_.column(*body_, 2)[body] != 0.0f,
+                         names_[entity.index].type};
+        widest = std::max(widest, radius);
+        if (!found.fixed) {
+            bodies_.push_back(found);
+            return;
+        }
+        // the order is the same while the world does not change
+        if (kept == fixed_.size()) {
+            fixed_.push_back(found);
+            fixed_changed = true;
+        } else if (Body &was = fixed_[kept];
+                   was.entity != found.entity || was.x != x || was.z != z ||
+                   was.radius != radius || was.solid != found.solid ||
+                   was.type != found.type) {
+            was = found;
+            fixed_changed = true;
+        }
+        ++kept;
     });
-    if (bodies_.size() < 2) {
-        return;
+    if (kept != fixed_.size()) {
+        fixed_.erase(fixed_.begin() + static_cast<std::ptrdiff_t>(kept),
+                     fixed_.end());
+        fixed_changed = true;
     }
-    // bodies that touch are in neighboring cells of this size
-    const float cell = 2.0f * widest;
-    const auto coordinate = [cell](float value) {
-        // a tiny cell must not overflow the cast
-        return static_cast<std::uint32_t>(static_cast<std::int32_t>(
-            std::clamp(std::floor(value / cell), -1.0e9f, 1.0e9f)));
-    };
-    const auto bucket = [this](std::uint32_t cx, std::uint32_t cz) {
-        return (cz * row_stride + cx) & cell_mask_;
-    };
+    return widest;
+}
+
+namespace {
+
+// a tiny cell must not overflow the cast
+std::uint32_t cell_of(float value, float cell) {
+    return static_cast<std::uint32_t>(static_cast<std::int32_t>(
+        std::clamp(std::floor(value / cell), -1.0e9f, 1.0e9f)));
+}
+
+} // namespace
+
+// Puts `bodies` in a grid of cells of `cell` meters: where each bucket starts
+// in `items`, which holds positions in `bodies`.
+void Game::fill_grid(const std::vector<Body> &bodies, float cell,
+                     std::vector<std::uint32_t> &start,
+                     std::vector<std::uint32_t> &items) const {
     const auto bucket_of = [&](const Body &body) {
-        return bucket(coordinate(body.x), coordinate(body.z));
+        return (cell_of(body.z, cell) * row_stride + cell_of(body.x, cell)) &
+               cell_mask_;
     };
-    std::ranges::fill(cell_start_, 0);
-    for (const Body &body : bodies_) {
-        ++cell_start_[bucket_of(body) + 1];
+    std::ranges::fill(start, 0);
+    for (const Body &body : bodies) {
+        ++start[bucket_of(body) + 1];
     }
     for (std::size_t i = 0; i <= cell_mask_; ++i) {
-        cell_start_[i + 1] += cell_start_[i];
+        start[i + 1] += start[i];
     }
     // fills the cells, moving each start to the end of its cell for a while
-    for (std::uint32_t i = 0; i < bodies_.size(); ++i) {
-        cell_items_[cell_start_[bucket_of(bodies_[i])]++] = i;
+    for (std::uint32_t i = 0; i < bodies.size(); ++i) {
+        items[start[bucket_of(bodies[i])]++] = i;
     }
     for (std::size_t i = cell_mask_ + 1; i > 0; --i) {
-        cell_start_[i] = cell_start_[i - 1];
+        start[i] = start[i - 1];
     }
-    cell_start_[0] = 0;
+    start[0] = 0;
+}
 
+// The parts of the items of a grid with the cells around this body: one for
+// each row of three, or three where the row wraps around the table.
+std::size_t Game::cells_around(const Body &body, float cell,
+                               const std::vector<std::uint32_t> &start,
+                               Ranges &ranges) const {
+    std::size_t count = 0;
+    const std::uint32_t cx = cell_of(body.x, cell);
+    const std::uint32_t cz = cell_of(body.z, cell);
+    // unsigned, so that -1 wraps as the cells do
+    for (const std::uint32_t dz : {~0u, 0u, 1u}) {
+        const std::uint32_t first =
+            ((cz + dz) * row_stride + cx - 1) & cell_mask_;
+        // start[b] is where bucket b starts, [b + 1] the next one
+        if (first + 2 <= cell_mask_) {
+            ranges[count++] = {start[first], start[first + 3]};
+            continue;
+        }
+        for (std::uint32_t n = 0; n < 3; ++n) {
+            const std::uint32_t at = (first + n) & cell_mask_;
+            ranges[count++] = {start[at], start[at + 1]};
+        }
+    }
+    return count;
+}
+
+// Appends what the content says of these two touching, while there is room.
+void Game::tell_touch(const Body &one, const Body &other,
+                      std::vector<Touch> &out) const {
+    for (const content::Contact &contact : content_.contacts) {
+        if (out.size() == out.capacity()) {
+            break; // a crowd past the limit loses its last touches
+        }
+        if (one.type == contact.a && other.type == contact.b) {
+            out.push_back({contact.event, one.entity, other.entity});
+        } else if (one.type == contact.b && other.type == contact.a) {
+            out.push_back({contact.event, other.entity, one.entity});
+        }
+    }
+}
+
+// Two fixed bodies that overlap stay so: they are looked for only when the grid
+// of the fixed is made, and only among the types that some contact names.
+void Game::find_fixed_touches(float cell) {
+    fixed_touches_.clear();
     const std::uint64_t max_checks = max_checks_per_body * world_.capacity();
     std::uint64_t checks = 0;
-    bool full = false;
-    for (std::uint32_t i = 0; i < bodies_.size() && !full; ++i) {
-        // the parts of cell_items_ with the cells around this body: one for
-        // each row of three, or three where the row wraps around the table
-        std::array<std::pair<std::uint32_t, std::uint32_t>, 9> ranges;
-        std::size_t count = 0;
-        const std::uint32_t cx = coordinate(bodies_[i].x);
-        const std::uint32_t cz = coordinate(bodies_[i].z);
-        // unsigned, so that -1 wraps as the cells do
-        for (const std::uint32_t dz : {~0u, 0u, 1u}) {
-            const std::uint32_t first = bucket(cx - 1, cz + dz);
-            // cell_start_[b] is where bucket b starts, [b + 1] the next one
-            if (first + 2 <= cell_mask_) {
-                ranges[count++] = {cell_start_[first], cell_start_[first + 3]};
-                continue;
-            }
-            for (std::uint32_t n = 0; n < 3; ++n) {
-                const std::uint32_t at = (first + n) & cell_mask_;
-                ranges[count++] = {cell_start_[at], cell_start_[at + 1]};
-            }
+    Ranges ranges;
+    for (std::uint32_t i = 0; i < fixed_.size(); ++i) {
+        const Body &one = fixed_[i];
+        if (!in_contact_[one.type]) {
+            continue;
         }
-        for (std::size_t c = 0; c < count && !full; ++c) {
+        const std::size_t count = cells_around(one, cell, fixed_start_, ranges);
+        for (std::size_t c = 0; c < count; ++c) {
             for (std::uint32_t k = ranges[c].first; k < ranges[c].second; ++k) {
-                const std::uint32_t j = cell_items_[k];
+                const std::uint32_t j = fixed_items_[k];
                 if (j <= i) {
                     continue;
                 }
                 if (++checks > max_checks) {
-                    full = true;
-                    break;
+                    spdlog::warn("too many fixed bodies close together");
+                    return;
                 }
-                Body &one = bodies_[i];
-                Body &other = bodies_[j];
+                const Body &other = fixed_[j];
                 const float dx = one.x - other.x;
                 const float dz = one.z - other.z;
                 const float reach_sum = one.radius + other.radius;
-                const float squared = dx * dx + dz * dz;
-                if (!(squared < reach_sum * reach_sum)) {
-                    continue;
+                if (dx * dx + dz * dz < reach_sum * reach_sum) {
+                    tell_touch(one, other, fixed_touches_);
                 }
-                for (const content::Contact &contact : content_.contacts) {
-                    if (touches_.size() == touches_.capacity()) {
-                        break; // a crowd past the limit loses its last touches
-                    }
-                    if (one.type == contact.a && other.type == contact.b) {
-                        touches_.push_back(
-                            {contact.event, one.entity, other.entity});
-                    } else if (one.type == contact.b &&
-                               other.type == contact.a) {
-                        touches_.push_back(
-                            {contact.event, other.entity, one.entity});
-                    }
+            }
+        }
+    }
+}
+
+void Game::resolve_bodies() {
+    touches_.clear();
+    if (!body_ || !position_) {
+        return;
+    }
+    bool fixed_changed = false;
+    // bodies that touch are in neighboring cells of this size
+    const float cell = 2.0f * collect_bodies(fixed_changed);
+    if (bodies_.size() + fixed_.size() < 2) {
+        fixed_cell_ = 0.0f;
+        return;
+    }
+    fill_grid(bodies_, cell, cell_start_, cell_items_);
+    if (fixed_changed || cell != fixed_cell_) {
+        fixed_cell_ = cell;
+        fill_grid(fixed_, cell, fixed_start_, fixed_items_);
+        find_fixed_touches(cell);
+    }
+    for (const Touch &touch : fixed_touches_) {
+        if (touches_.size() == touches_.capacity()) {
+            break;
+        }
+        touches_.push_back(touch);
+    }
+
+    const std::uint64_t max_checks = max_checks_per_body * world_.capacity();
+    std::uint64_t checks = 0;
+    bool full = false;
+    // Looks at `one`, which moves, against `other`, and pushes them apart.
+    const auto meet = [&](Body &one, Body &other) {
+        if (++checks > max_checks) {
+            full = true;
+            return;
+        }
+        const float dx = one.x - other.x;
+        const float dz = one.z - other.z;
+        const float reach_sum = one.radius + other.radius;
+        const float squared = dx * dx + dz * dz;
+        if (!(squared < reach_sum * reach_sum)) {
+            return;
+        }
+        tell_touch(one, other, touches_);
+        if (one.solid && other.solid) {
+            const float distance = std::sqrt(squared);
+            const float overlap = reach_sum - distance;
+            // from the other to this one; any way if they coincide
+            const float nx = distance > 1.0e-6f ? dx / distance : 1.0f;
+            const float nz = distance > 1.0e-6f ? dz / distance : 0.0f;
+            const float mine = other.fixed ? 1.0f : 0.5f;
+            one.x += nx * overlap * mine;
+            one.z += nz * overlap * mine;
+            other.x -= nx * overlap * (1.0f - mine);
+            other.z -= nz * overlap * (1.0f - mine);
+            for (const Body *body : {&one, &other}) {
+                world_.value(body->entity, *position_, 0) = body->x;
+                world_.value(body->entity, *position_, 2) = body->z;
+            }
+        }
+    };
+    Ranges ranges;
+    for (std::uint32_t i = 0; i < bodies_.size() && !full; ++i) {
+        std::size_t count = cells_around(bodies_[i], cell, cell_start_, ranges);
+        for (std::size_t c = 0; c < count && !full; ++c) {
+            for (std::uint32_t k = ranges[c].first;
+                 k < ranges[c].second && !full; ++k) {
+                const std::uint32_t j = cell_items_[k];
+                if (j > i) {
+                    meet(bodies_[i], bodies_[j]);
                 }
-                if (one.solid && other.solid && !(one.fixed && other.fixed)) {
-                    const float distance = std::sqrt(squared);
-                    const float overlap = reach_sum - distance;
-                    // from the other to this one; any way if they coincide
-                    const float nx = distance > 1.0e-6f ? dx / distance : 1.0f;
-                    const float nz = distance > 1.0e-6f ? dz / distance : 0.0f;
-                    const float mine = one.fixed     ? 0.0f
-                                       : other.fixed ? 1.0f
-                                                     : 0.5f;
-                    one.x += nx * overlap * mine;
-                    one.z += nz * overlap * mine;
-                    other.x -= nx * overlap * (1.0f - mine);
-                    other.z -= nz * overlap * (1.0f - mine);
-                    for (const Body *body : {&one, &other}) {
-                        world_.value(body->entity, *position_, 0) = body->x;
-                        world_.value(body->entity, *position_, 2) = body->z;
-                    }
-                }
+            }
+        }
+        if (fixed_.empty()) {
+            continue;
+        }
+        // the fixed ones last, so that a wall has the final word
+        count = cells_around(bodies_[i], cell, fixed_start_, ranges);
+        for (std::size_t c = 0; c < count && !full; ++c) {
+            for (std::uint32_t k = ranges[c].first;
+                 k < ranges[c].second && !full; ++k) {
+                meet(bodies_[i], fixed_[fixed_items_[k]]);
             }
         }
     }
