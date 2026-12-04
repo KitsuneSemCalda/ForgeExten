@@ -4,11 +4,10 @@
 
 namespace forgeexten::runtime {
 
-Scenery::Scenery(const content::Content &content, std::uint32_t scene,
+Scenery::Scenery(const content::SceneryType &type,
+                 const content::SceneryLayer &layer, std::uint32_t scene,
                  std::uint32_t index)
-    : layer_(content.scenes[scene].scenery[index]), scene_(scene),
-      index_(index) {
-    const content::SceneryType &type = content.scenery[layer_.type];
+    : layer_(layer), scene_(scene), index_(index) {
     size_ = type.cell;
     room_ = type.cell - 2.0f * type.radius;
     columns_ = content::cells_along(layer_.width, size_);
@@ -19,9 +18,10 @@ Scenery::Scenery(const content::Content &content, std::uint32_t scene,
     bits_.assign((std::size_t{cells()} + 63) / 64, 0);
     for (std::uint32_t cell = 0; cell < cells(); ++cell) {
         if (generated(cell)) {
-            set(cell, true);
+            bits_[cell / 64] |= std::uint64_t{1} << (cell % 64);
         }
     }
+    versions_.assign(chunks(), 0);
 }
 
 // SplitMix64 of the seed and the place: integers only, so that every process
@@ -40,11 +40,48 @@ bool Scenery::generated(std::uint32_t cell) const {
 }
 
 void Scenery::set(std::uint32_t cell, bool piece) {
-    const std::uint64_t bit = std::uint64_t{1} << (cell % 64);
-    if (piece) {
-        bits_[cell / 64] |= bit;
-    } else {
-        bits_[cell / 64] &= ~bit;
+    if (has(cell) == piece) {
+        return;
+    }
+    bits_[cell / 64] ^= std::uint64_t{1} << (cell % 64);
+    ++versions_[cell / columns_ / content::chunk_side * chunk_columns() +
+                cell % columns_ / content::chunk_side];
+}
+
+std::uint32_t Scenery::chunk_columns() const {
+    return (columns_ + content::chunk_side - 1) / content::chunk_side;
+}
+
+std::uint32_t Scenery::chunks() const {
+    return chunk_columns() *
+           ((rows_ + content::chunk_side - 1) / content::chunk_side);
+}
+
+void Scenery::read_chunk(std::uint32_t chunk, content::ChunkBits &bits) const {
+    constexpr std::uint32_t side = content::chunk_side;
+    const std::uint32_t column = chunk % chunk_columns() * side;
+    const std::uint32_t row = chunk / chunk_columns() * side;
+    bits.fill(0);
+    for (std::uint32_t r = 0; r < side && row + r < rows_; ++r) {
+        for (std::uint32_t c = 0; c < side && column + c < columns_; ++c) {
+            if (has((row + r) * columns_ + column + c)) {
+                const std::uint32_t at = r * side + c;
+                bits[at / 64] |= std::uint64_t{1} << (at % 64);
+            }
+        }
+    }
+}
+
+void Scenery::write_chunk(std::uint32_t chunk, const content::ChunkBits &bits) {
+    constexpr std::uint32_t side = content::chunk_side;
+    const std::uint32_t column = chunk % chunk_columns() * side;
+    const std::uint32_t row = chunk / chunk_columns() * side;
+    for (std::uint32_t r = 0; r < side && row + r < rows_; ++r) {
+        for (std::uint32_t c = 0; c < side && column + c < columns_; ++c) {
+            const std::uint32_t at = r * side + c;
+            set((row + r) * columns_ + column + c,
+                (bits[at / 64] >> (at % 64)) & 1u);
+        }
     }
 }
 

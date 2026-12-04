@@ -26,6 +26,10 @@ struct Client::Impl {
     std::uint32_t self = 0;
     std::uint32_t fingerprint_ = 0;
     DeltaReceiver receiver;
+    // what makes a layer of scenery, from the content, and those told of
+    std::vector<content::SceneryType> types;
+    std::vector<std::vector<content::SceneryLayer>> layers; // per scene
+    std::vector<runtime::Scenery> scenery;
     std::uint64_t ticket = 0; // from a redirect, until the new server answers
     std::uint32_t hops = 0;
     std::vector<std::uint8_t> bytes;
@@ -45,6 +49,35 @@ struct Client::Impl {
             enet_packet_create(bytes.data(), bytes.size(), flags);
         if (packet != nullptr && enet_peer_send(peer, channel, packet) < 0) {
             enet_packet_destroy(packet);
+        }
+    }
+
+    runtime::Scenery *find_layer(std::uint16_t scene, std::uint16_t index) {
+        for (runtime::Scenery &layer : scenery) {
+            if (layer.scene() == scene && layer.index() == index) {
+                return &layer;
+            }
+        }
+        return nullptr;
+    }
+
+    void on_scenery(std::span<const std::uint8_t> message) {
+        Layer told;
+        Chunk chunk;
+        if (decode(message, told)) {
+            if (told.scene < layers.size() &&
+                told.index < layers[told.scene].size() &&
+                find_layer(told.scene, told.index) == nullptr) {
+                const content::SceneryLayer &made =
+                    layers[told.scene][told.index];
+                scenery.emplace_back(types[made.type], made, told.scene,
+                                     told.index);
+            }
+        } else if (decode(message, chunk)) {
+            runtime::Scenery *layer = find_layer(chunk.scene, chunk.index);
+            if (layer != nullptr && chunk.chunk < layer->chunks()) {
+                layer->write_chunk(chunk.chunk, chunk.bits);
+            }
         }
     }
 
@@ -73,6 +106,7 @@ struct Client::Impl {
                 ticket = redirect.ticket;
                 state = State::connecting;
                 receiver = DeltaReceiver(); // another world, another ticks
+                scenery.clear();
                 ++hops;
             }
             break;
@@ -87,6 +121,12 @@ struct Client::Impl {
             if (state == State::connecting && decode(message, reason)) {
                 refusal = reason;
                 state = State::refused;
+            }
+            break;
+        case Kind::layer:
+        case Kind::chunk:
+            if (state == State::joined) {
+                on_scenery(message);
             }
             break;
         case Kind::snapshot:
@@ -140,6 +180,13 @@ Client::Client(const content::Content &content, const std::string &host,
     }
     Impl &impl = *impl_;
     impl.fingerprint_ = content::fingerprint(content);
+    impl.types = content.scenery;
+    std::size_t layers = 0;
+    for (const content::Scene &scene : content.scenes) {
+        impl.layers.push_back(scene.scenery);
+        layers += scene.scenery.size();
+    }
+    impl.scenery.reserve(layers);
     ENetAddress address;
     if (enet_address_set_host(&address, host.c_str()) != 0) {
         throw std::runtime_error("cannot find the host '" + host + "'");
@@ -162,6 +209,9 @@ Client::State Client::state() const { return impl_->state; }
 std::optional<Refusal> Client::refusal() const { return impl_->refusal; }
 std::uint32_t Client::self() const { return impl_->self; }
 std::uint32_t Client::hops() const { return impl_->hops; }
+const std::vector<runtime::Scenery> &Client::scenery() const {
+    return impl_->scenery;
+}
 const Snapshot &Client::snapshot() const { return impl_->receiver.state(); }
 void Client::poll() { impl_->poll(); }
 

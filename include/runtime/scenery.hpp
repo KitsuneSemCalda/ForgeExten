@@ -13,7 +13,8 @@ namespace forgeexten::runtime {
 class Scenery {
   public:
     // The layer `index` of a scene, with every cell as its seed makes it.
-    Scenery(const content::Content &content, std::uint32_t scene,
+    Scenery(const content::SceneryType &type,
+            const content::SceneryLayer &layer, std::uint32_t scene,
             std::uint32_t index);
 
     std::uint32_t scene() const { return scene_; }
@@ -34,6 +35,17 @@ class Scenery {
     bool generated(std::uint32_t cell) const;
     void set(std::uint32_t cell, bool piece);
 
+    // The chunks of the layer, by rows. The version of one counts the changes
+    // of its cells since the seed made them: 0 for a chunk that never changed.
+    std::uint32_t chunk_columns() const;
+    std::uint32_t chunks() const;
+    std::uint32_t version(std::uint32_t chunk) const {
+        return versions_[chunk];
+    }
+    // The cells of a chunk as bits. Writing leaves out those past the layer.
+    void read_chunk(std::uint32_t chunk, content::ChunkBits &bits) const;
+    void write_chunk(std::uint32_t chunk, const content::ChunkBits &bits);
+
     // Where the piece of a cell stands, in x and z: inside the cell, whole.
     std::array<float, 2> position(std::uint32_t cell) const;
 
@@ -45,6 +57,7 @@ class Scenery {
     float size_, room_; // of a cell, and what a piece may move inside it
     std::uint64_t threshold_;
     std::vector<std::uint64_t> bits_;
+    std::vector<std::uint32_t> versions_; // per chunk
 };
 
 } // namespace forgeexten::runtime

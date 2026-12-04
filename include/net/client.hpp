@@ -1,11 +1,13 @@
 #pragma once
 
 #include "net/protocol.hpp"
+#include "runtime/scenery.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace forgeexten::net {
 
@@ -38,6 +40,10 @@ class Client {
 
     // The newest snapshot that arrived: older ones are dropped.
     const Snapshot &snapshot() const;
+
+    // The layers of scenery the server told of, made from the content, with the
+    // cells that changed near this player as the server last said them.
+    const std::vector<runtime::Scenery> &scenery() const;
 
     void poll();
 

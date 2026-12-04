@@ -8,6 +8,7 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <random>
 #include <stdexcept>
@@ -25,6 +26,11 @@ constexpr int max_events_per_poll = 1024;
 // places than players let the server say that it is full.
 constexpr std::size_t spare_places = 8;
 constexpr std::size_t max_places = 4095; // ENet's limit
+// Of the scenery: how many changed chunks near a player are remembered as told,
+// how many are sent in one turn, and how many are looked at for it.
+constexpr std::size_t chunks_remembered = 256;
+constexpr int chunks_a_turn = 8;
+constexpr int chunks_looked_at = 4096;
 // A peer that has not said hello by then is a stranger holding a place.
 constexpr enet_uint32 hello_timeout_ms = 5000;
 
@@ -59,6 +65,14 @@ struct Server::Impl {
         // zone it goes to
         std::uint64_t leaving = 0;
         std::uint32_t destination = 0;
+        // the scenery it was told of: the layers so far, and the versions of
+        // changed chunks, the oldest overwritten first
+        struct Seen {
+            std::uint32_t layer, chunk, version;
+        };
+        std::size_t layers = 0;
+        std::vector<Seen> seen;
+        std::size_t oldest = 0;
     };
 
     // A player that another process handed over and is to come: its entity.
@@ -168,6 +182,9 @@ struct Server::Impl {
         owner[player.entity.index] = peer->incomingPeerID;
         ++joined;
         player.sender.reset();
+        player.layers = 0;
+        player.seen.clear();
+        player.oldest = 0;
         const Welcome welcome{player.entity.index, game.now()};
         encode(welcome, bytes);
         send(peer, reliable_channel, ENET_PACKET_FLAG_RELIABLE);
@@ -349,6 +366,80 @@ struct Server::Impl {
         interest.build(views, options.interest_radius);
     }
 
+    // The layers that the player does not know of, and the changed chunks near
+    // it that it was not told of as they are now. Both go the reliable way.
+    void tell_scenery(std::size_t p, const std::array<float, 3> &at) {
+        Player &player = players[p];
+        const std::vector<runtime::Scenery> &layers = game.scenery();
+        for (; player.layers < layers.size(); ++player.layers) {
+            const runtime::Scenery &layer = layers[player.layers];
+            encode(Layer{static_cast<std::uint16_t>(layer.scene()),
+                         static_cast<std::uint16_t>(layer.index())},
+                   bytes);
+            send(&host->peers[p], reliable_channel, ENET_PACKET_FLAG_RELIABLE);
+        }
+        int to_send = chunks_a_turn;
+        int to_look = chunks_looked_at;
+        for (std::uint32_t l = 0; l < layers.size(); ++l) {
+            const runtime::Scenery &layer = layers[l];
+            const float size = layer.cell_size() * content::chunk_side;
+            const std::uint32_t columns = layer.chunk_columns();
+            const std::uint32_t rows = layer.chunks() / columns;
+            // the first and the last chunk along one side that are near
+            const auto span = [&](float from, std::uint32_t count) {
+                const float first =
+                    std::floor((from - options.interest_radius) / size);
+                const float last =
+                    std::floor((from + options.interest_radius) / size);
+                const float top = static_cast<float>(count - 1);
+                if (!(last >= 0.0f && first <= top)) {
+                    return std::pair<std::uint32_t, std::uint32_t>{1, 0};
+                }
+                return std::pair{
+                    static_cast<std::uint32_t>(std::max(first, 0.0f)),
+                    static_cast<std::uint32_t>(std::min(last, top))};
+            };
+            const auto [left, right] = span(at[0] - layer.layer().x, columns);
+            const auto [near, far] = span(at[2] - layer.layer().z, rows);
+            for (std::uint32_t row = near; row <= far; ++row) {
+                for (std::uint32_t column = left; column <= right; ++column) {
+                    if (to_send == 0 || to_look-- == 0) {
+                        return; // the rest goes at the next turn
+                    }
+                    const std::uint32_t chunk = row * columns + column;
+                    const std::uint32_t version = layer.version(chunk);
+                    if (version == 0) {
+                        continue;
+                    }
+                    const auto found = std::ranges::find_if(
+                        player.seen, [&](const Player::Seen &one) {
+                            return one.layer == l && one.chunk == chunk;
+                        });
+                    if (found != player.seen.end()) {
+                        if (found->version == version) {
+                            continue;
+                        }
+                        found->version = version;
+                    } else if (player.seen.size() < chunks_remembered) {
+                        player.seen.push_back({l, chunk, version});
+                    } else {
+                        player.seen[player.oldest] = {l, chunk, version};
+                        player.oldest = (player.oldest + 1) % chunks_remembered;
+                    }
+                    Chunk message{static_cast<std::uint16_t>(layer.scene()),
+                                  static_cast<std::uint16_t>(layer.index()),
+                                  chunk,
+                                  {}};
+                    layer.read_chunk(chunk, message.bits);
+                    encode(message, bytes);
+                    send(&host->peers[p], reliable_channel,
+                         ENET_PACKET_FLAG_RELIABLE);
+                    --to_send;
+                }
+            }
+        }
+    }
+
     // What was seen at the last look() is told to the player of peer `p`. A
     // thing that has gone since is still in it: the next one will not have it.
     void tell(std::size_t p) {
@@ -361,6 +452,9 @@ struct Server::Impl {
         // the look was before this player came, if its index was someone's
         if (views[slot].entity != player.entity) {
             return;
+        }
+        if (!game.scenery().empty() && views[slot].position) {
+            tell_scenery(p, *views[slot].position);
         }
         interest.near(slot, snapshot.pieces);
         if (snapshot.pieces.empty()) {
@@ -445,6 +539,11 @@ Server::Server(runtime::Game &game, const ServerOptions &options)
     }
     impl.port = bound.port;
     impl.players.resize(places);
+    if (!game.content().scenery.empty()) {
+        for (auto &player : impl.players) {
+            player.seen.reserve(chunks_remembered);
+        }
+    }
     impl.views.reserve(game.world().capacity());
     impl.snapshot.pieces.reserve(max_pieces);
     impl.bytes.reserve(1 + 8 + 1 + max_pieces * 20);

@@ -583,8 +583,10 @@ Game::restore(std::span<const std::uint8_t> bytes) {
         names_[saved.index] = {text, saved.from_scene, saved.type};
     }
     for (const SavedLayer &saved : layers) {
-        Scenery &layer =
-            scenery_.emplace_back(content_, saved.scene, saved.index);
+        const content::SceneryLayer &made =
+            content_.scenes[saved.scene].scenery[saved.index];
+        Scenery &layer = scenery_.emplace_back(content_.scenery[made.type],
+                                               made, saved.scene, saved.index);
         for (const std::uint32_t cell : saved.changed) {
             layer.set(cell, !layer.generated(cell));
         }

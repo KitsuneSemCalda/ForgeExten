@@ -210,8 +210,10 @@ class Display {
             }
         }
         text_.clear();
-        // a server does not tell its clients of the scenery yet (ADR 0043)
-        return present(content, target, {});
+        if (!content.scenery.empty()) {
+            instances_.reserve(views_.size() + render::max_scenery_pieces);
+        }
+        return present(content, target, client.scenery());
     }
 #endif
 

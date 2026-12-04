@@ -1,7 +1,7 @@
 # 0043. Scenery as bits
 
 - Date: 2026-12-03
-- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). The user approved the design of A; its first stage, A1 (content, runtime, save), is implemented, tested and measured. A2 (drawing) is implemented and tested. A3 (network) is not.
+- Status: the user chose B and then A. B is implemented ([ADR 0044](0044-a-grid-for-fixed-bodies.md)). The user approved the design of A; its first stage, A1 (content, runtime, save), is implemented, tested and measured. A2 (drawing) and A3 (network) are implemented and tested.
 - Part of [ADR 0041](0041-continuous-floors.md).
 
 ## Context
@@ -63,13 +63,21 @@ Measured (same machine and load as above, one run), a million pieces on 2 m cell
 
 A save took 18 and 29 ms, nearly all of it for the movers' own bytes.
 
-Tested in `tests/runtime/test_scenery.cpp`: same seed same layer, each piece inside its cell, pushing, turning, settling and destroying, a save restored and cut at every length, and the boot errors. Not tested: scenery with zones or a server.
+Tested in `tests/runtime/test_scenery.cpp`: same seed same layer, each piece inside its cell, pushing, turning, settling and destroying, a save restored and cut at every length, and the boot errors. Not tested: scenery with zones or, at that stage, a server.
 
 ## A2, as built
 
 `render::append_scenery` adds to what the window draws the pieces within twice the camera's range in x and z, or, without a camera, from the start of each layer, which then widens the frame. A piece is its model, or a cube as wide as the piece. At most 65 536 pieces and 4 194 304 cells looked at, each frame; past that the rest is left out, by rows, which would show as a cut edge. Without a window nothing changes.
 
 Seen once in an offscreen picture of a 40 m layer. Not checked: a real window, a layer much larger than the view (whether twice the range covers all that is on screen), the time a frame takes with tens of thousands of pieces.
+
+## A3, as built
+
+Protocol version 3, two reliable messages from the server: `layer` (scene and index: it is in the world) and `chunk` (scene, index, chunk and 1024 bits, 137 bytes). A layer is cut in chunks of 32 by 32 cells. Each chunk counts the changes of its cells; one that never changed is never sent. At each turn of a player the server sends at most 8 chunks near it (within the interest radius) whose count it was not told, after looking at no more than 4096. The client makes the layers from its own content and draws them.
+
+A whole chunk is sent for one changed cell, instead of a list of cells: it is one message of fixed size, right to send again, and needs no history per player. The server remembers 256 changed chunks per player, reserved at boot (about 3 KB a place). More than 256 changed chunks near one player would be sent over and over, 8 a turn: many layers or very small cells could get there.
+
+Tested in `tests/net/test_scenery_net.cpp` over loopback: the messages and every truncation, chunks at the edge of a layer, a client near, one that joins later, and one that walks to a far change. Not measured: what this costs a server with many players (the load generator has no scenery), nor the traffic. Not tested: a real network, zones.
 
 ## Design of A
 

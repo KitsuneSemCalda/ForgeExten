@@ -851,7 +851,9 @@ void Game::find_fixed_touches(float cell) {
 void Game::lay(std::size_t scene) {
     const auto layers = content_.scenes[scene].scenery.size();
     for (std::uint32_t i = 0; i < layers; ++i) {
-        scenery_.emplace_back(content_, static_cast<std::uint32_t>(scene), i);
+        const content::SceneryLayer &layer = content_.scenes[scene].scenery[i];
+        scenery_.emplace_back(content_.scenery[layer.type], layer,
+                              static_cast<std::uint32_t>(scene), i);
     }
 }
 

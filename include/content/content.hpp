@@ -3,6 +3,7 @@
 #include "content/keys.hpp"
 #include "ecs/world.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -225,6 +226,11 @@ struct SceneryLayer {
 
 // The most cells of one layer: 128 MiB of bits.
 constexpr std::uint64_t max_scenery_cells = std::uint64_t{1} << 30;
+
+// A layer is also cut in chunks of 32 by 32 cells, which is what a server tells
+// its clients: one bit a cell, by rows.
+constexpr std::uint32_t chunk_side = 32;
+using ChunkBits = std::array<std::uint64_t, chunk_side * chunk_side / 64>;
 
 // How many cells of `cell` meters cover `length` meters.
 inline std::uint32_t cells_along(float length, float cell) {

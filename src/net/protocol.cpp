@@ -60,7 +60,7 @@ bool usable(float value) {
 
 std::optional<Kind> kind_of(std::span<const std::uint8_t> bytes) {
     if (bytes.empty() || bytes[0] < 1 ||
-        bytes[0] > static_cast<std::uint8_t>(Kind::handoff_no)) {
+        bytes[0] > static_cast<std::uint8_t>(Kind::chunk)) {
         return std::nullopt;
     }
     return static_cast<Kind>(bytes[0]);
@@ -329,6 +329,48 @@ bool decode(std::span<const std::uint8_t> bytes, Delta &out) {
     out.removed.clear();
     for (std::size_t i = 0; i < removed; ++i) {
         out.removed.push_back(static_cast<std::uint32_t>(reader.get(4)));
+    }
+    return true;
+}
+
+void encode(const Layer &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::layer), 1);
+    put(out, message.scene, 2);
+    put(out, message.index, 2);
+}
+
+void encode(const Chunk &message, std::vector<std::uint8_t> &out) {
+    out.clear();
+    put(out, static_cast<std::uint8_t>(Kind::chunk), 1);
+    put(out, message.scene, 2);
+    put(out, message.index, 2);
+    put(out, message.chunk, 4);
+    for (const std::uint64_t word : message.bits) {
+        put(out, word, 8);
+    }
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Layer &out) {
+    auto reader = open(bytes, Kind::layer, 4);
+    if (!reader) {
+        return false;
+    }
+    out.scene = static_cast<std::uint16_t>(reader->get(2));
+    out.index = static_cast<std::uint16_t>(reader->get(2));
+    return true;
+}
+
+bool decode(std::span<const std::uint8_t> bytes, Chunk &out) {
+    auto reader = open(bytes, Kind::chunk, 8 + sizeof(content::ChunkBits));
+    if (!reader) {
+        return false;
+    }
+    out.scene = static_cast<std::uint16_t>(reader->get(2));
+    out.index = static_cast<std::uint16_t>(reader->get(2));
+    out.chunk = static_cast<std::uint32_t>(reader->get(4));
+    for (std::uint64_t &word : out.bits) {
+        word = reader->get(8);
     }
     return true;
 }
