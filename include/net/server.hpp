@@ -65,12 +65,14 @@ class Server {
     // How many packets were not messages of ours, since the start.
     std::uint64_t malformed() const;
 
-    // What was sent as snapshots since the start, and the players that went
+    // What was sent as snapshots since the start, the chunks of scenery told,
+    // and the players that went
     // to another zone and came from one.
     struct Stats {
         std::uint64_t snapshots = 0; // whole
         std::uint64_t deltas = 0;
         std::uint64_t bytes = 0; // of both
+        std::uint64_t chunks = 0;
         std::uint64_t handed_out = 0;
         std::uint64_t handed_in = 0;
     };

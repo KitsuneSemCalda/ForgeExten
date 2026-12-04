@@ -77,7 +77,27 @@ Protocol version 3, two reliable messages from the server: `layer` (scene and in
 
 A whole chunk is sent for one changed cell, instead of a list of cells: it is one message of fixed size, right to send again, and needs no history per player. The server remembers 256 changed chunks per player, reserved at boot (about 3 KB a place). More than 256 changed chunks near one player would be sent over and over, 8 a turn: many layers or very small cells could get there.
 
-Tested in `tests/net/test_scenery_net.cpp` over loopback: the messages and every truncation, chunks at the edge of a layer, a client near, one that joins later, and one that walks to a far change. Not measured: what this costs a server with many players (the load generator has no scenery), nor the traffic. Not tested: a real network, zones.
+Tested in `tests/net/test_scenery_net.cpp` over loopback: the messages and every truncation, chunks at the edge of a layer, a client near, one that joins later, and one that walks to a far change. Not tested: a real network, zones.
+
+### Measured under load
+
+`xmake run load PLAYERS 27500 [off|still|cut]` ([ADR 0042](0042-load-generator.md)): i5-1135G7, release, loopback, two runs of each. `still` has a layer of trees (2 m cells, one in five) that nothing touches. In `cut` every player has a body, the 500 or 1000 that walk fell the trees they meet, and each tree grows back after about 2 s. Mean milliseconds of the 16.7 ms tick:
+
+| players | mode | tick | send | all | ticks/s | chunks sent a second | their payload |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1000 | off | 3.4 | 4.1 to 4.8 | 8.1 to 8.8 | 60 | 0 | 0 |
+| 1000 | still | 4.3 to 4.4 | 4.2 | 9.1 to 9.2 | 60 | 0 | 0 |
+| 1000 | cut | 4.8 to 5.1 | 5.3 to 5.4 | 10.8 to 11.2 | 60 | 21 000 | 2.9 MB/s |
+| 2000 | off | 3.2 | 8.0 | 12.8 | 60 | 0 | 0 |
+| 2000 | cut | 5.3 to 5.4 | 12.7 to 12.8 | 20.6 to 20.9 | 48 | 61 000 | 8.3 MB/s |
+
+- A layer that does not change costs the server about 1 ms of looking, by 28 500 moving bodies, and no traffic.
+- **Whole chunks are expensive when cells change often.** With 1000 players there were about 400 changes of cells a second and 21 000 chunks sent: their payload (2.9 MB/s) is more than that of all snapshots (2.1 MB/s). Headers and the acknowledgements of reliable packets are not counted.
+- **2000 players no longer fit** with this much felling: 48 ticks a second.
+
+`cut` also adds a body to every player and the entities of the felled trees, so its whole difference is not the telling of chunks; how much is was not separated. The load is heavy on purpose: half of the players felling trees without stopping.
+
+What could lower it, none of it tried: sending a chunk to a player at most once a second (no format change); sending the cells that changed (a new message and a history per chunk); chunks of 16 by 16.
 
 ## Design of A
 
@@ -108,4 +128,5 @@ Minecraft keeps blocks as indices into a palette, packed in bits, and the blocks
 ## Revisit when
 
 - scenery must stand closer than its cell, or have values of its own before being touched;
+- a game changes cells often with many players near: see the load measured above;
 - B alone turns out to be enough for the sizes a game asks for.

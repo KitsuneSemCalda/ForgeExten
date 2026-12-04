@@ -1,8 +1,11 @@
 // How many players one server process carries: a real server and real ENet
 // clients on loopback, the clients in a process of their own. Linux only.
-//   xmake f -m release && xmake build load && xmake run load PLAYERS [THINGS]
-// PLAYERS join (half of them walking) a world of THINGS solid entities. Nothing
-// here is part of `xmake test`.
+//   xmake f -m release && xmake build load &&
+//   xmake run load PLAYERS [THINGS [off|still|cut]]
+// PLAYERS join (half of them walking) a world of THINGS solid entities. With
+// `still` there is scenery that nothing touches; with `cut` the players have a
+// body and fell the trees they walk into, which grow back. Nothing here is part
+// of `xmake test`.
 
 #include "net/client.hpp"
 #include "net/server.hpp"
@@ -66,16 +69,52 @@ register.machine("b:walker", {
         },
     },
 })
+)";
+
+const std::string player_text = R"(
 register.entity("b:player", {
     components = { ["engine:position"] = {}, ["b:walk"] = {} },
     machine = "b:walker",
 })
+)";
+
+const std::string cutter_text = R"(
+register.entity("b:player", {
+    components = { ["engine:position"] = {}, ["b:walk"] = {},
+                   ["engine:body"] = { radius = 0.5 } },
+    machine = "b:walker",
+})
+register.component("b:grow", { value = 0, top = 1, speed = 0.5 })
+register.machine("b:felled", {
+    with = { g = "b:grow" },
+    initial = "down",
+    states = {
+        down = {
+            run = behavior.step { value = "g.value", by = "g.top", speed = "g.speed" },
+            when = { { value = "g.value", at_least = "g.top", to = "grown" } },
+            on = { ["b:cut"] = "down" },
+        },
+        grown = { settle = true },
+    },
+})
+register.entity("b:stump", {
+    components = { ["b:grow"] = {}, ["engine:position"] = {},
+                   ["engine:body"] = { radius = 0.5, fixed = 1 } },
+    machine = "b:felled",
+})
+register.scenery("b:tree", { cell = 2, becomes = "b:stump" })
+register.contact("b:fell", { a = "b:player", b = "b:tree", event = "b:cut" })
+)";
+
+const std::string controls_text = R"(
 register.controls("b:keys", {
     entity = "b:player",
     keys = { w = { down = "b:w_down", up = "b:w_up" } },
 })
 )";
 
+constexpr float tree_density = 0.2f; // of the cells of 2 m
+constexpr std::uint32_t most_stumps = 65'536;
 constexpr float density = 0.05f; // things for each square meter, as in `bench`
 constexpr auto join_limit = std::chrono::seconds(60);
 constexpr auto warmup = std::chrono::seconds(3);
@@ -153,9 +192,11 @@ bool number(const char *text, std::uint32_t most, std::uint32_t &out) {
 
 int main(int argc, char **argv) {
     std::uint32_t count = 0, things = 27'500;
-    if (argc < 2 || argc > 3 || !number(argv[1], 4000, count) || count == 0 ||
-        (argc == 3 && !number(argv[2], 4'000'000, things))) {
-        spdlog::error("usage: load PLAYERS(1-4000) [THINGS]");
+    const std::string_view scenery = argc == 4 ? argv[3] : "off";
+    if (argc < 2 || argc > 4 || !number(argv[1], 4000, count) || count == 0 ||
+        (argc >= 3 && !number(argv[2], 4'000'000, things)) ||
+        (scenery != "off" && scenery != "still" && scenery != "cut")) {
+        spdlog::error("usage: load PLAYERS(1-4000) [THINGS [off|still|cut]]");
         return 1;
     }
     // each client has a socket of its own
@@ -165,7 +206,26 @@ int main(int argc, char **argv) {
         setrlimit(RLIMIT_NOFILE, &files);
     }
 
-    runtime::Game game(script::load_script(content_text), things + count);
+    const float side =
+        std::sqrt(static_cast<float>(std::max(things, count)) / density);
+    std::string text = content_text;
+    text += scenery == "cut" ? cutter_text : player_text;
+    text += controls_text;
+    if (scenery != "off") {
+        if (scenery == "still") {
+            text += "register.scenery('b:tree', { cell = 2 })\n";
+        }
+        text += "register.scene('b:s', { scenery = { { type = 'b:tree', "
+                "width = " +
+                std::to_string(side) + ", depth = " + std::to_string(side) +
+                ", density = " + std::to_string(tree_density) +
+                ", seed = 5 } } })\n";
+    }
+    runtime::Game game(script::load_script(text),
+                       things + count + (scenery == "cut" ? most_stumps : 0));
+    if (scenery != "off") {
+        game.load(0);
+    }
     const auto &types = game.content().entities;
     const std::size_t thing = content::find_named(types, "b:thing").value();
     const std::size_t player = content::find_named(types, "b:player").value();
@@ -173,8 +233,6 @@ int main(int argc, char **argv) {
         content::find_named(game.content().components,
                             content::position_component)
             .value();
-    const float side =
-        std::sqrt(static_cast<float>(std::max(things, count)) / density);
     std::mt19937 random(11);
     std::uniform_real_distribution<float> place(0.0f, side);
     const auto put = [&](ecs::Entity entity) {
@@ -287,5 +345,19 @@ int main(int argc, char **argv) {
                  static_cast<double>(after.bytes - before.bytes) / seconds /
                      1e6,
                  server.malformed());
+    if (scenery != "off") {
+        const auto chunks = after.chunks - before.chunks;
+        std::size_t changed = 0;
+        for (const runtime::Scenery &layer : game.scenery()) {
+            for (std::uint32_t chunk = 0; chunk < layer.chunks(); ++chunk) {
+                changed += layer.version(chunk);
+            }
+        }
+        // 137 bytes each: the kind, where it is and 1024 bits
+        spdlog::info("scenery {}: {} changes of cells since the start, {:.0f} "
+                     "chunks/s sent, {:.2f} MB/s",
+                     scenery, changed, static_cast<double>(chunks) / seconds,
+                     static_cast<double>(chunks) * 137 / seconds / 1e6);
+    }
     return 0;
 }

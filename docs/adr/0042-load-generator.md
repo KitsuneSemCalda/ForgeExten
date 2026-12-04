@@ -43,6 +43,8 @@ With the server's receive buffer at 4 MB (measured in a copy first):
 
 With the change in the engine, 2000 players and 27 500 things, four runs: 12.2 to 13.6 ms on average, p99 from 16.5 to 28.6 ms, 6 to 64 ticks of 600 over budget, 60 ticks/s. 1000 players: 8.2 ms, p99 10.3. 3000: 58 ticks/s. 4000: 41 ticks/s, all joined. So **2000 is the edge, not a comfortable load**: the tail goes over the budget and varies from run to run.
 
+A third argument, `off`, `still` or `cut`, adds scenery; its results are in [ADR 0043](0043-scenery-in-bits.md). The tables above are `off`.
+
 ## Not covered
 
 A real network (loss, latency, MTU); clients on another machine; things that move, which make messages much larger (53 MB/s with 4000 players crowded on 283 m); where the time inside `send` goes (no profiler installed); repeated runs. The low tick time at high load against the high one at low load is probably the processor's clock, not checked.

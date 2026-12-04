@@ -155,6 +155,8 @@ TEST_CASE("a client makes the layers of its content and hears of what changed "
     REQUIRE(world.until({&early}, [&] { return !sees(early, near); }));
     world.until({&early}, [] { return false; }, 100);
     CHECK(sees(early, far)); // too far to be told
+    // the changed chunk once, however many turns have passed
+    CHECK(world.server.stats().chunks == 1);
     const runtime::Scenery &layer = world.game.scenery()[0];
     for (std::uint32_t cell = 0; cell < layer.cells(); ++cell) {
         if (cell != far) {

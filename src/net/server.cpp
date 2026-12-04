@@ -434,6 +434,7 @@ struct Server::Impl {
                     encode(message, bytes);
                     send(&host->peers[p], reliable_channel,
                          ENET_PACKET_FLAG_RELIABLE);
+                    ++stats.chunks;
                     --to_send;
                 }
             }
