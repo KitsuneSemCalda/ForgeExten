@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
 
 // A hash grid over the entities of one moment, from which each player is told
 // what is near it.
@@ -27,7 +27,7 @@ class Interest {
     // given to build(): those within `radius` of it, the nearest max_pieces if
     // there are more, the viewer itself always among them. Empty if the viewer
     // has no position.
-    void near(std::uint32_t viewer, std::vector<Piece> &out);
+    void near(std::uint32_t viewer, std::vector<net::Piece> &out);
 
   private:
     std::uint32_t bucket(float x, float z, int dx, int dz) const;
@@ -48,4 +48,4 @@ class Interest {
     std::vector<std::uint64_t> keys_;
 };
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server

@@ -1,7 +1,7 @@
 # 0007. Source layout and namespaces
 
 - Date: 2026-11-29
-- Status: approved, implemented and tested.
+- Status: approved, implemented and tested. [ADR 0048](0048-server-and-client-apart.md) adds the modules `net`, `server`, `client` and `app` and makes the engine a library of its own.
 
 ## Decision
 

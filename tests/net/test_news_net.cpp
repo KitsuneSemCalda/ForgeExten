@@ -1,11 +1,11 @@
 #include <doctest/doctest.h>
 
-#include "net/client.hpp"
+#include "client/client.hpp"
 #include "net/protocol.hpp"
-#include "net/server.hpp"
 #include "runtime/game.hpp"
 #include "runtime/sentence.hpp"
 #include "script/script.hpp"
+#include "server/server.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -41,18 +41,18 @@ register.scene("t:s", { entities = {} })
 
 struct World {
     runtime::Game game;
-    net::Server server;
+    server::Server server;
     content::Content content;
     std::vector<std::string> heard;
 
     World()
         : game(script::load_script(town), 64),
-          server(game, net::ServerOptions{}),
+          server(game, server::ServerOptions{}),
           content(script::load_script(town)) {
         game.load(0);
     }
 
-    void step(net::Client &client) {
+    void step(client::Client &client) {
         client.poll();
         for (const net::News &news : client.news()) {
             fmt::memory_buffer line;
@@ -70,7 +70,7 @@ struct World {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
-    void run(net::Client &client, int rounds = 100) {
+    void run(client::Client &client, int rounds = 100) {
         for (int i = 0; i < rounds; ++i) {
             step(client);
         }
@@ -97,12 +97,12 @@ struct World {
     }
 };
 
-bool join(World &world, net::Client &client) {
-    for (int i = 0; i < 1500 && client.state() != net::Client::State::joined;
+bool join(World &world, client::Client &client) {
+    for (int i = 0; i < 1500 && client.state() != client::Client::State::joined;
          ++i) {
         world.step(client);
     }
-    return client.state() == net::Client::State::joined;
+    return client.state() == client::Client::State::joined;
 }
 
 } // namespace
@@ -130,7 +130,7 @@ TEST_CASE("news comes back the way it went, and only whole") {
 
 TEST_CASE("a player hears what happens near it and what happens nowhere") {
     World world;
-    net::Client client(world.content, "127.0.0.1", world.server.port());
+    client::Client client(world.content, "127.0.0.1", world.server.port());
     REQUIRE(join(world, client));
     const ecs::Entity near = world.make("t:crier", 10.0f);
     const ecs::Entity far = world.make("t:crier", 500.0f);
@@ -174,7 +174,7 @@ TEST_CASE("a turn tells a few, and what is older than the player is not told") {
     world.game.tick();
     world.server.after_tick();
 
-    net::Client client(world.content, "127.0.0.1", world.server.port());
+    client::Client client(world.content, "127.0.0.1", world.server.port());
     REQUIRE(join(world, client));
     world.run(client);
     CHECK(world.heard.empty());

@@ -1,6 +1,6 @@
 #include <doctest/doctest.h>
 
-#include "net/interest.hpp"
+#include "server/interest.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -80,7 +80,7 @@ TEST_CASE("a player is told what the plain look over all would tell it") {
         CAPTURE(n);
         CAPTURE(side);
         const Views views = scatter(n, side, n);
-        net::Interest interest(n);
+        server::Interest interest(n);
         interest.build(views, radius);
         std::vector<net::Piece> pieces;
         for (std::uint32_t viewer = 0; viewer < n; viewer += 7) {
@@ -94,7 +94,7 @@ TEST_CASE("a player is told what the plain look over all would tell it") {
 
 TEST_CASE("the viewer is always told about itself") {
     Views views = scatter(2000, 20.0f, 3); // all of them crowded together
-    net::Interest interest(2000);
+    server::Interest interest(2000);
     interest.build(views, 30.0f);
     std::vector<net::Piece> pieces;
     for (std::uint32_t viewer : {0u, 1u, 999u, 1999u}) {
@@ -117,7 +117,7 @@ TEST_CASE("the viewer is always told about itself") {
 TEST_CASE("a viewer with no place, or no such viewer, is told nothing") {
     Views views = {at(0, 0, 0), at(1, 1, 1)};
     views[1].position = std::nullopt;
-    net::Interest interest(4);
+    server::Interest interest(4);
     interest.build(views, 10.0f);
     std::vector<net::Piece> pieces = {net::Piece{}};
     interest.near(1, pieces);
@@ -134,7 +134,7 @@ TEST_CASE("places that are not numbers are left out") {
     const float inf = std::numeric_limits<float>::infinity();
     Views views = {at(0, 0, 0), at(1, nan, 0), at(2, 0, inf), at(3, 1.0e9f, 0),
                    at(4, 1, 1)};
-    net::Interest interest(8);
+    server::Interest interest(8);
     interest.build(views, 10.0f);
     std::vector<net::Piece> pieces;
     interest.near(0, pieces);
@@ -150,7 +150,7 @@ TEST_CASE("places that are not numbers are left out") {
 TEST_CASE("the edge of the radius is in, just past it is out") {
     const Views views = {at(0, 0, 0), at(1, 10, 0), at(2, 10.01f, 0),
                          at(3, 0, -10), at(4, -7.1f, 7.1f)};
-    net::Interest interest(8);
+    server::Interest interest(8);
     interest.build(views, 10.0f);
     std::vector<net::Piece> pieces;
     interest.near(0, pieces);
@@ -163,7 +163,7 @@ TEST_CASE("the edge of the radius is in, just past it is out") {
 }
 
 TEST_CASE("a grid built again knows nothing of the one before") {
-    net::Interest interest(4); // smaller than the worlds: it grows
+    server::Interest interest(4); // smaller than the worlds: it grows
     std::vector<net::Piece> pieces;
     for (std::uint32_t round = 0; round < 3; ++round) {
         const Views views = scatter(100 + 900 * round, 80.0f, round + 11);
@@ -178,7 +178,7 @@ TEST_CASE("a grid built again knows nothing of the one before") {
 
 TEST_CASE("odd radii and places do not break the grid") {
     const Views views = {at(0, 0, 0), at(1, 1.0e5f, -1.0e5f), at(2, 0.5f, 0)};
-    net::Interest interest(4);
+    server::Interest interest(4);
     std::vector<net::Piece> pieces;
     for (const float radius : {1.0e-9f, 0.0f, -5.0f, 1.0e9f}) {
         CAPTURE(radius);
@@ -216,7 +216,7 @@ TEST_CASE("bench: the grid against the plain look over all" * doctest::skip()) {
         const auto ms = [](auto a, auto b) {
             return std::chrono::duration<double, std::milli>(b - a).count();
         };
-        net::Interest interest(c.entities);
+        server::Interest interest(c.entities);
         std::vector<net::Piece> pieces;
         std::size_t told_total = 0;
         const auto start = now();

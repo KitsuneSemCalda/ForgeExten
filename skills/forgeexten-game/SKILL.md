@@ -19,6 +19,7 @@ ForgeExten play             # plays a role, asking choices in the terminal (--ro
 ForgeExten skills install   # installs the skills of this version for agents (~/.claude/skills)
 ForgeExten licenses         # prints the license of the embedded font
 ForgeExten serve            # runs the world and lets players join (port 7777, this machine only)
+ForgeExten-server           # `serve` alone, same options, for a machine without graphics
 ForgeExten join 127.0.0.1   # joins a server as a player (host or host:port); --window to draw it
 ```
 

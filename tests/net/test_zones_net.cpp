@@ -1,12 +1,12 @@
 #include <doctest/doctest.h>
 
+#include "client/client.hpp"
 #include "content/fingerprint.hpp"
-#include "net/client.hpp"
-#include "net/link.hpp"
 #include "net/protocol.hpp"
-#include "net/server.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
+#include "server/link.hpp"
+#include "server/server.hpp"
 
 #include <enet/enet.h>
 
@@ -58,7 +58,7 @@ constexpr std::uint64_t key = 0x1234abcd5678ef01ull;
 // Both processes of the world, in this one.
 struct World {
     runtime::Game ground, upper;
-    net::Server a, b;
+    server::Server a, b;
 
     explicit World(bool link_them = true, std::uint64_t key_of_b = key)
         : ground(content_of(), 16), upper(content_of(), 16),
@@ -70,17 +70,17 @@ struct World {
         }
     }
 
-    static net::ServerOptions options(std::uint32_t zone, std::uint64_t k) {
-        net::ServerOptions options;
+    static server::ServerOptions options(std::uint32_t zone, std::uint64_t k) {
+        server::ServerOptions options;
         options.snapshot_every = 1;
-        options.zone = net::ZoneOptions{};
+        options.zone = server::ZoneOptions{};
         options.zone->zone = zone;
         options.zone->key = k;
         return options;
     }
 
-    void step(const std::vector<net::Client *> &clients = {}) {
-        for (net::Client *client : clients) {
+    void step(const std::vector<client::Client *> &clients = {}) {
+        for (client::Client *client : clients) {
             client->poll();
         }
         a.poll();
@@ -92,7 +92,7 @@ struct World {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
-    bool until(const std::vector<net::Client *> &clients,
+    bool until(const std::vector<client::Client *> &clients,
                const std::function<bool()> &done, int rounds = 3000) {
         for (int i = 0; i < rounds; ++i) {
             if (done()) {
@@ -225,9 +225,9 @@ TEST_CASE("random bytes never break the decoders of zones") {
 TEST_CASE("a player climbs to another process with what it was") {
     World world;
     const content::Content content = content_of();
-    net::Client client(content, "127.0.0.1", world.a.port());
+    client::Client client(content, "127.0.0.1", world.a.port());
     REQUIRE(world.until({&client}, [&] {
-        return client.state() == net::Client::State::joined &&
+        return client.state() == client::Client::State::joined &&
                world.a.linked(1) && world.b.linked(0);
     }));
     const auto position = content::find_named(world.ground.content().components,
@@ -249,7 +249,7 @@ TEST_CASE("a player climbs to another process with what it was") {
 
     REQUIRE(world.until({&client}, [&] {
         return client.hops() == 1 &&
-               client.state() == net::Client::State::joined &&
+               client.state() == client::Client::State::joined &&
                world.b.players() == 1;
     }));
     CHECK(world.a.players() == 0);
@@ -280,9 +280,9 @@ TEST_CASE("a player climbs to another process with what it was") {
 TEST_CASE("a player of a floor that is not linked stays where it is") {
     World world(false); // the processes do not know each other
     const content::Content content = content_of();
-    net::Client client(content, "127.0.0.1", world.a.port());
+    client::Client client(content, "127.0.0.1", world.a.port());
     REQUIRE(world.until({&client}, [&] {
-        return client.state() == net::Client::State::joined;
+        return client.state() == client::Client::State::joined;
     }));
     const auto entity = world.ground.world().find(client.self()).value();
     client.press(content::Key::e, true);
@@ -298,11 +298,11 @@ TEST_CASE("a player of a floor that is not linked stays where it is") {
 TEST_CASE("only the first floor takes new players") {
     World world;
     const content::Content content = content_of();
-    net::Client client(content, "127.0.0.1", world.b.port());
+    client::Client client(content, "127.0.0.1", world.b.port());
     REQUIRE(world.until({&client}, [&] {
-        return client.state() != net::Client::State::connecting;
+        return client.state() != client::Client::State::connecting;
     }));
-    CHECK(client.state() == net::Client::State::refused);
+    CHECK(client.state() == client::Client::State::refused);
     CHECK(client.refusal() == net::Refusal::no_entry);
     CHECK(world.b.players() == 0);
 }
@@ -370,8 +370,8 @@ TEST_CASE("processes with another key, or another game, do not link") {
             8);
         game_a.load(0);
         game_b.load(1);
-        net::Server a(game_a, World::options(0, key));
-        net::Server b(game_b, World::options(1, key));
+        server::Server a(game_a, World::options(0, key));
+        server::Server b(game_b, World::options(1, key));
         a.add_peer({1, "127.0.0.1", b.link_port(), "127.0.0.1", b.port()});
         for (int i = 0; i < 400; ++i) {
             a.poll();
@@ -419,11 +419,11 @@ TEST_CASE("a process that is not linked cannot be handed an entity") {
     CHECK(sent);
     // nobody is expected: a client with ticket 42 is refused
     const content::Content content = content_of();
-    net::Client intruder(content, "127.0.0.1", world.b.port());
+    client::Client intruder(content, "127.0.0.1", world.b.port());
     world.until({&intruder}, [&] {
-        return intruder.state() != net::Client::State::connecting;
+        return intruder.state() != client::Client::State::connecting;
     });
-    CHECK(intruder.state() == net::Client::State::refused);
+    CHECK(intruder.state() == client::Client::State::refused);
     enet_peer_disconnect_now(peer, 0);
     enet_host_destroy(host);
     enet_deinitialize();

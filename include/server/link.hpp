@@ -13,7 +13,7 @@
 #include <span>
 #include <string>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
 
 // Another process of the world: where to reach it as a server (link) and where
 // players are told to go (client).
@@ -76,4 +76,4 @@ class Link {
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server

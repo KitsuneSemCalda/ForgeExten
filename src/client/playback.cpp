@@ -1,9 +1,11 @@
-#include "net/playback.hpp"
+#include "client/playback.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace forgeexten::net {
+namespace forgeexten::client {
+
+using namespace forgeexten::net;
 
 namespace {
 
@@ -71,4 +73,4 @@ void Playback::frame(const DeltaReceiver &received, std::vector<Piece> &out) {
     }
 }
 
-} // namespace forgeexten::net
+} // namespace forgeexten::client

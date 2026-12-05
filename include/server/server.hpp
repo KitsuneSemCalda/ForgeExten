@@ -1,8 +1,8 @@
 #pragma once
 
-#include "net/link.hpp"
 #include "net/protocol.hpp"
 #include "runtime/game.hpp"
+#include "server/link.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
 
 // The server is one process of a world that is divided in zones (ADR 0037).
 struct ZoneOptions {
@@ -100,4 +100,4 @@ class Server {
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server

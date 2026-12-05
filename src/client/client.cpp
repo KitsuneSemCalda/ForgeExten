@@ -1,4 +1,4 @@
-#include "net/client.hpp"
+#include "client/client.hpp"
 
 #include "content/fingerprint.hpp"
 #include "net/delta.hpp"
@@ -8,7 +8,9 @@
 
 #include <stdexcept>
 
-namespace forgeexten::net {
+namespace forgeexten::client {
+
+using namespace forgeexten::net;
 
 namespace {
 
@@ -281,4 +283,4 @@ bool Client::press(content::Key key, bool down) {
     return true;
 }
 
-} // namespace forgeexten::net
+} // namespace forgeexten::client

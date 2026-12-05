@@ -59,57 +59,87 @@ rule("embed_skills")
     end)
 rule_end()
 
-target("ForgeExten")
-    set_kind("binary")
-    add_files("src/**.cpp", "src/**.c")
-    add_files("skills/*/SKILL.md", {rules = "embed_skills"})
+-- What the programs share and what a server and a player of one do, with
+-- nothing that draws (ADR 0048). A program takes from it only what it uses.
+target("engine")
+    set_kind("static")
+    set_default(false)
+    add_files("src/**.cpp|main.cpp|server/main.cpp|render/*.cpp|client/display.cpp|client/join.cpp|project/*.cpp")
+    if not has_config("net") then
+        -- what uses ENet; the rest of the protocol is still measured by bench
+        remove_files("src/server/server.cpp", "src/server/link.cpp",
+                     "src/server/serve.cpp", "src/client/client.cpp")
+    end
+    add_includedirs("include", {public = true})
+    add_packages("lua", "sol2", "spdlog", {public = true})
+    if has_config("net") then
+        add_packages("enet", {public = true})
+        add_defines("FORGEEXTEN_NET", {public = true})
+    end
+    -- only the programs are installed
+    on_install(function () end)
+target_end()
+
+-- The window and what needs it: drawing, and the commands that open it.
+local function add_window()
+    add_files("src/render/*.cpp", "src/render/*.c", "src/client/display.cpp")
+    if has_config("net") then
+        add_files("src/client/join.cpp")
+    end
     -- the font of the HUD and its license, as arrays (assets/fonts/PROVENANCE.md)
     add_files("assets/fonts/*.ttf", "assets/fonts/*.txt",
               {rules = "utils.bin2c", extensions = {".ttf", ".txt"}})
-    add_includedirs("include")
-    add_packages("lua", "sol2", "spdlog", "libsdl3", "vulkan-hpp", "vulkan-loader", "cgltf", "stb")
-    if has_config("net") then
-        add_packages("enet")
-        add_defines("FORGEEXTEN_NET")
-    else
-        remove_files("src/net/*.cpp")
-    end
+    add_packages("libsdl3", "vulkan-hpp", "vulkan-loader", "cgltf", "stb")
     add_rules("utils.glsl2spv", {bin2c = true, targetenv = "vulkan1.3"})
     add_files("src/render/shaders/*.vert", "src/render/shaders/*.frag")
+end
+
+target("ForgeExten")
+    set_kind("binary")
+    add_deps("engine")
+    add_files("src/main.cpp", "src/project/*.cpp")
+    add_files("skills/*/SKILL.md", {rules = "embed_skills"})
+    add_window()
     -- paths given to `xmake run ForgeExten` are relative to the repository root
     set_rundir("$(projectdir)")
+target_end()
+
+-- The server alone: no SDL3, no Vulkan, no models or fonts (ADR 0048).
+if has_config("net") then
+    target("ForgeExten-server")
+        set_kind("binary")
+        add_deps("engine")
+        add_files("src/server/main.cpp")
+        set_rundir("$(projectdir)")
+        add_tests("arena", {runargs = {"--ticks", "60", "--port", "47777",
+                                       "tests/fixtures/arena/packages"}})
+    target_end()
+end
 
 target("tests")
     set_kind("binary")
     set_default(false)
-    add_files("tests/**.cpp", "src/**.cpp|main.cpp", "src/**.c")
+    add_deps("engine")
+    add_files("tests/**.cpp", "src/project/*.cpp")
     add_files("skills/*/SKILL.md", {rules = "embed_skills"})
-    -- the font of the HUD and its license, as arrays (assets/fonts/PROVENANCE.md)
-    add_files("assets/fonts/*.ttf", "assets/fonts/*.txt",
-              {rules = "utils.bin2c", extensions = {".ttf", ".txt"}})
-    add_includedirs("include")
-    add_packages("lua", "sol2", "spdlog", "doctest", "libsdl3", "vulkan-hpp", "vulkan-loader", "cgltf", "stb")
-    if has_config("net") then
-        add_packages("enet")
-        add_defines("FORGEEXTEN_NET")
-    else
-        remove_files("src/net/*.cpp", "tests/net/*.cpp")
+    add_window()
+    add_packages("doctest")
+    if not has_config("net") then
+        remove_files("tests/net/*.cpp", "tests/server/*.cpp",
+                     "tests/client/*.cpp")
     end
-    add_rules("utils.glsl2spv", {bin2c = true, targetenv = "vulkan1.3"})
-    add_files("src/render/shaders/*.vert", "src/render/shaders/*.frag")
     set_rundir("$(projectdir)")
     add_tests("default")
+target_end()
 
 -- Timings of the hot paths, run by hand on a release build (ADR 0038).
 target("bench")
     set_kind("binary")
     set_default(false)
-    add_files("bench/*.cpp", "src/AK/*.cpp", "src/ecs/*.cpp", "src/content/*.cpp",
-              "src/script/*.cpp", "src/runtime/*.cpp", "src/net/interest.cpp",
-              "src/net/delta.cpp", "src/net/protocol.cpp")
-    add_includedirs("include")
-    add_packages("lua", "sol2", "spdlog")
+    add_deps("engine")
+    add_files("bench/*.cpp")
     set_rundir("$(projectdir)")
+target_end()
 
 -- Many players on one server, over loopback, run by hand (ADR 0042). It forks,
 -- so Linux only.
@@ -117,9 +147,7 @@ if has_config("net") and is_plat("linux") then
     target("load")
         set_kind("binary")
         set_default(false)
-        add_files("bench/load/*.cpp", "src/AK/*.cpp", "src/ecs/*.cpp",
-                  "src/content/*.cpp", "src/script/*.cpp", "src/runtime/*.cpp",
-                  "src/net/*.cpp")
-        add_includedirs("include")
-        add_packages("lua", "sol2", "spdlog", "enet")
+        add_deps("engine")
+        add_files("bench/load/*.cpp")
+    target_end()
 end

@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace forgeexten::net {
+namespace forgeexten::client {
 
 class Playback {
   public:
@@ -23,7 +23,8 @@ class Playback {
     // things of the held state before the clock, each placed on the way to
     // where the next held state has it. Past the newest state, all stand still.
     // Allocates only if `out` lacks room for max_pieces.
-    void frame(const DeltaReceiver &received, std::vector<Piece> &out);
+    void frame(const net::DeltaReceiver &received,
+               std::vector<net::Piece> &out);
 
     // The tick being drawn.
     double clock() const { return clock_; }
@@ -34,4 +35,4 @@ class Playback {
     bool started_ = false;
 };
 
-} // namespace forgeexten::net
+} // namespace forgeexten::client

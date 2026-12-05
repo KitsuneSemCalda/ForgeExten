@@ -1,10 +1,10 @@
 #include <doctest/doctest.h>
 
-#include "net/client.hpp"
+#include "client/client.hpp"
 #include "net/protocol.hpp"
-#include "net/server.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
+#include "server/server.hpp"
 
 #include <chrono>
 #include <functional>
@@ -38,13 +38,13 @@ register.scene("t:s", { scenery = {
 
 struct World {
     runtime::Game game;
-    net::Server server;
+    server::Server server;
     content::Content content;
     ecs::ComponentId position;
 
     World()
         : game(script::load_script(forest), 32),
-          server(game, net::ServerOptions{}),
+          server(game, server::ServerOptions{}),
           content(script::load_script(forest)) {
         game.load(0);
         position =
@@ -52,10 +52,10 @@ struct World {
                 .value();
     }
 
-    bool until(const std::vector<net::Client *> &clients,
+    bool until(const std::vector<client::Client *> &clients,
                const std::function<bool()> &done, int rounds = 1500) {
         for (int i = 0; i < rounds && !done(); ++i) {
-            for (net::Client *client : clients) {
+            for (client::Client *client : clients) {
                 client->poll();
             }
             server.poll();
@@ -87,7 +87,7 @@ struct World {
     }
 };
 
-bool sees(const net::Client &client, std::uint32_t cell) {
+bool sees(const client::Client &client, std::uint32_t cell) {
     return !client.scenery().empty() && client.scenery()[0].has(cell);
 }
 
@@ -224,7 +224,7 @@ TEST_CASE("a chunk is read and written whole, even at the edge of a layer") {
 TEST_CASE("a client makes the layers of its content and hears of what changed "
           "near it") {
     World world;
-    net::Client early(world.content, "127.0.0.1", world.server.port());
+    client::Client early(world.content, "127.0.0.1", world.server.port());
     REQUIRE(world.until({&early}, [&] { return !early.scenery().empty(); }));
     const std::uint32_t near = world.chop_near(0.0f);
     const std::uint32_t far = world.chop_near(500.0f);
@@ -243,7 +243,7 @@ TEST_CASE("a client makes the layers of its content and hears of what changed "
     }
 
     // one that joins later hears of it too
-    net::Client late(world.content, "127.0.0.1", world.server.port());
+    client::Client late(world.content, "127.0.0.1", world.server.port());
     REQUIRE(world.until({&early, &late}, [&] {
         return !late.scenery().empty() && !sees(late, near);
     }));

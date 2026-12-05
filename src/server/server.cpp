@@ -1,9 +1,9 @@
-#include "net/server.hpp"
+#include "server/server.hpp"
 #include "runtime/sentence.hpp"
 
 #include "content/fingerprint.hpp"
 #include "net/delta.hpp"
-#include "net/interest.hpp"
+#include "server/interest.hpp"
 
 #include <enet/enet.h>
 #include <spdlog/spdlog.h>
@@ -19,7 +19,9 @@
 #include <unordered_map>
 #include <utility>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
+
+using namespace forgeexten::net;
 
 namespace {
 
@@ -774,4 +776,4 @@ Server::Stats Server::stats() const { return impl_->stats; }
 void Server::poll() { impl_->poll(); }
 void Server::after_tick() { impl_->after_tick(); }
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server

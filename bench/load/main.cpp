@@ -9,10 +9,10 @@
 // thing says a message whenever it starts to fall. Nothing here is part of
 // `xmake test`.
 
-#include "net/client.hpp"
-#include "net/server.hpp"
+#include "client/client.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
+#include "server/server.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -142,7 +142,7 @@ void players_side(const content::Content &content, std::uint16_t port,
                   std::uint32_t count) {
     std::signal(SIGUSR1, [](int) { counting = 1; });
     std::signal(SIGUSR2, [](int) { done = 1; });
-    std::vector<std::unique_ptr<net::Client>> clients;
+    std::vector<std::unique_ptr<client::Client>> clients;
     std::vector<std::uint64_t> seen(count, 0);
     std::vector<char> pressed(count, 0);
     std::uint64_t news = 0, loops = 0;
@@ -151,14 +151,14 @@ void players_side(const content::Content &content, std::uint16_t port,
         const auto start = Clock::now();
         for (int i = 0; i < 16 && clients.size() < count; ++i) {
             clients.push_back(
-                std::make_unique<net::Client>(content, "127.0.0.1", port));
+                std::make_unique<client::Client>(content, "127.0.0.1", port));
         }
         if (counting != 0 && since == Clock::time_point{}) {
             since = start;
             news = loops = 0;
         }
         for (std::size_t i = 0; i < clients.size(); ++i) {
-            net::Client &client = *clients[i];
+            client::Client &client = *clients[i];
             client.poll();
             if (i % 2 == 0 && pressed[i] == 0) {
                 pressed[i] = client.press(content::Key::w, true) ? 1 : 0;
@@ -174,7 +174,7 @@ void players_side(const content::Content &content, std::uint16_t port,
     const double seconds =
         std::chrono::duration<double>(Clock::now() - since).count();
     const auto lost = std::ranges::count_if(clients, [](const auto &client) {
-        return client->state() != net::Client::State::joined;
+        return client->state() != client::Client::State::joined;
     });
     spdlog::info("clients: {:.1f} snapshots/s each (20 asked), {} not joined, "
                  "{:.1f} ms a round of polls",
@@ -271,9 +271,9 @@ int main(int argc, char **argv) {
         put(game.spawn(thing));
     }
 
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.max_players = count;
-    net::Server server(game, options);
+    server::Server server(game, options);
     // the clients must not start with the log lines of the server buffered
     spdlog::default_logger()->flush();
     const pid_t child = fork();
@@ -309,7 +309,7 @@ int main(int argc, char **argv) {
     };
 
     Phase poll, tick, send, whole;
-    net::Server::Stats before{};
+    server::Server::Stats before{};
     const auto began = Clock::now();
     auto step = began;
     std::optional<Clock::time_point> full, measuring;
@@ -351,7 +351,7 @@ int main(int argc, char **argv) {
     }
     const double seconds =
         std::chrono::duration<double>(Clock::now() - *measuring).count();
-    const net::Server::Stats after = server.stats();
+    const server::Server::Stats after = server.stats();
     const auto sent =
         after.snapshots + after.deltas - before.snapshots - before.deltas;
     kill(child, SIGUSR2);

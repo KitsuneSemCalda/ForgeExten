@@ -1,11 +1,11 @@
 #include <doctest/doctest.h>
 
+#include "client/client.hpp"
 #include "content/fingerprint.hpp"
-#include "net/client.hpp"
 #include "net/protocol.hpp"
-#include "net/server.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
+#include "server/server.hpp"
 
 #include <enet/enet.h>
 
@@ -60,16 +60,16 @@ content::Content content_of(const std::string &source) {
 
 struct Rig {
     runtime::Game game;
-    net::Server server;
+    server::Server server;
 
-    explicit Rig(net::ServerOptions options = {})
+    explicit Rig(server::ServerOptions options = {})
         : game(content_of(world), 16), server(game, options) {
         game.load(0);
     }
 
     // One round: what the players say, a tick, what the server says.
-    void step(std::vector<net::Client *> clients) {
-        for (net::Client *client : clients) {
+    void step(std::vector<client::Client *> clients) {
+        for (client::Client *client : clients) {
             client->poll();
         }
         server.poll();
@@ -78,7 +78,7 @@ struct Rig {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
-    bool until(const std::vector<net::Client *> &clients,
+    bool until(const std::vector<client::Client *> &clients,
                const std::function<bool()> &done, int rounds = 1500) {
         for (int i = 0; i < rounds; ++i) {
             if (done()) {
@@ -229,35 +229,35 @@ TEST_CASE("a server asks the system for the receive buffer it is told to") {
     for (const std::size_t asked :
          {std::size_t{64} << 10, std::size_t{128} << 10}) {
         runtime::Game game(content_of(world), 4);
-        net::ServerOptions options;
+        server::ServerOptions options;
         options.receive_buffer = asked;
-        CHECK(net::Server(game, options).receive_buffer() == asked);
+        CHECK(server::Server(game, options).receive_buffer() == asked);
     }
     runtime::Game game(content_of(world), 4);
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.receive_buffer = 0; // what ENet set stays
-    CHECK(net::Server(game, options).receive_buffer() > 128u << 10);
-    options.receive_buffer = net::max_receive_buffer + 1;
-    CHECK_THROWS(net::Server(game, options));
+    CHECK(server::Server(game, options).receive_buffer() > 128u << 10);
+    options.receive_buffer = server::max_receive_buffer + 1;
+    CHECK_THROWS(server::Server(game, options));
 }
 
 TEST_CASE("a server needs controls to have someone join as") {
     runtime::Game game(content_of("register.component('t:c', {})"), 4);
-    CHECK_THROWS(net::Server(game, {}));
+    CHECK_THROWS(server::Server(game, {}));
     runtime::Game with(content_of(world), 4);
-    net::ServerOptions none;
+    server::ServerOptions none;
     none.max_players = 0;
-    CHECK_THROWS(net::Server(with, none));
+    CHECK_THROWS(server::Server(with, none));
     none.max_players = 5000;
-    CHECK_THROWS(net::Server(with, none));
+    CHECK_THROWS(server::Server(with, none));
 }
 
 TEST_CASE("a player joins, walks, and is seen walking") {
     Rig rig;
     const content::Content content = content_of(world);
-    net::Client client(content, "127.0.0.1", rig.server.port());
+    client::Client client(content, "127.0.0.1", rig.server.port());
     REQUIRE(rig.until({&client}, [&] {
-        return client.state() == net::Client::State::joined;
+        return client.state() == client::Client::State::joined;
     }));
     CHECK(rig.server.players() == 1);
     // the entity of the player is of the type of the controls
@@ -297,33 +297,34 @@ TEST_CASE("a player joins, walks, and is seen walking") {
 TEST_CASE("a client of another game is refused, and says why") {
     Rig rig;
     const content::Content other = content_of(other_world);
-    net::Client client(other, "127.0.0.1", rig.server.port());
+    client::Client client(other, "127.0.0.1", rig.server.port());
     REQUIRE(rig.until({&client}, [&] {
-        return client.state() != net::Client::State::connecting;
+        return client.state() != client::Client::State::connecting;
     }));
-    CHECK(client.state() == net::Client::State::refused);
+    CHECK(client.state() == client::Client::State::refused);
     CHECK(client.refusal() == net::Refusal::wrong_content);
     CHECK(rig.server.players() == 0);
     CHECK_FALSE(client.press(content::Key::w, true));
 }
 
 TEST_CASE("a full server refuses the next player") {
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.max_players = 1;
     Rig rig(options);
     const content::Content content = content_of(world);
-    net::Client first(content, "127.0.0.1", rig.server.port());
-    REQUIRE(rig.until(
-        {&first}, [&] { return first.state() == net::Client::State::joined; }));
-    net::Client second(content, "127.0.0.1", rig.server.port());
-    REQUIRE(rig.until({&first, &second}, [&] {
-        return second.state() != net::Client::State::connecting;
+    client::Client first(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&first}, [&] {
+        return first.state() == client::Client::State::joined;
     }));
-    CHECK(second.state() == net::Client::State::refused);
+    client::Client second(content, "127.0.0.1", rig.server.port());
+    REQUIRE(rig.until({&first, &second}, [&] {
+        return second.state() != client::Client::State::connecting;
+    }));
+    CHECK(second.state() == client::Client::State::refused);
     CHECK(second.refusal() == net::Refusal::full);
     CHECK(rig.server.players() == 1);
     // the one that is in goes on
-    CHECK(first.state() == net::Client::State::joined);
+    CHECK(first.state() == client::Client::State::joined);
 }
 
 TEST_CASE("a player that leaves takes its entity with it") {
@@ -331,9 +332,9 @@ TEST_CASE("a player that leaves takes its entity with it") {
     const content::Content content = content_of(world);
     std::optional<ecs::Entity> entity;
     {
-        net::Client client(content, "127.0.0.1", rig.server.port());
+        client::Client client(content, "127.0.0.1", rig.server.port());
         REQUIRE(rig.until({&client}, [&] {
-            return client.state() == net::Client::State::joined;
+            return client.state() == client::Client::State::joined;
         }));
         entity = rig.game.world().find(client.self());
         REQUIRE(entity.has_value());
@@ -347,23 +348,23 @@ TEST_CASE("a player that leaves takes its entity with it") {
 }
 
 TEST_CASE("a player is told about what is near, not what is far") {
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.interest_radius = 20.0f;
     options.snapshot_every = 1;
     Rig rig(options);
     const content::Content content = content_of(world);
-    net::Client near_one(content, "127.0.0.1", rig.server.port());
-    net::Client far_one(content, "127.0.0.1", rig.server.port());
+    client::Client near_one(content, "127.0.0.1", rig.server.port());
+    client::Client far_one(content, "127.0.0.1", rig.server.port());
     REQUIRE(rig.until({&near_one, &far_one}, [&] {
-        return near_one.state() == net::Client::State::joined &&
-               far_one.state() == net::Client::State::joined;
+        return near_one.state() == client::Client::State::joined &&
+               far_one.state() == client::Client::State::joined;
     }));
     const auto position =
         content::find_named(rig.game.content().components, "engine:position")
             .value();
     const auto far_entity = rig.game.world().find(far_one.self()).value();
     rig.game.world().value(far_entity, position, 0) = 500.0f;
-    const auto sees = [&](const net::Client &who, std::uint32_t id) {
+    const auto sees = [&](const client::Client &who, std::uint32_t id) {
         for (const net::Piece &piece : who.snapshot().pieces) {
             if (piece.id == id) {
                 return true;
@@ -381,7 +382,7 @@ TEST_CASE("a player is told about what is near, not what is far") {
 }
 
 TEST_CASE("a crowd is cut to what fits in a packet, the player kept") {
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.snapshot_every = 1;
     Rig rig(options);
     const auto rock =
@@ -390,9 +391,9 @@ TEST_CASE("a crowd is cut to what fits in a packet, the player kept") {
         rig.game.spawn(rock);
     }
     const content::Content content = content_of(world);
-    net::Client client(content, "127.0.0.1", rig.server.port());
+    client::Client client(content, "127.0.0.1", rig.server.port());
     REQUIRE(rig.until({&client}, [&] {
-        return client.state() == net::Client::State::joined &&
+        return client.state() == client::Client::State::joined &&
                client.snapshot().pieces.size() > 0;
     }));
     CHECK(client.snapshot().pieces.size() == net::max_pieces);
@@ -453,18 +454,18 @@ TEST_CASE("junk sent to the server is counted and does nothing else") {
 }
 
 TEST_CASE("each tick tells one share of the players, each every third tick") {
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.snapshot_every = 3;
     Rig rig(options);
     const content::Content content = content_of(world);
-    net::Client a(content, "127.0.0.1", rig.server.port());
-    net::Client b(content, "127.0.0.1", rig.server.port());
-    net::Client c(content, "127.0.0.1", rig.server.port());
-    const std::vector<net::Client *> all = {&a, &b, &c};
+    client::Client a(content, "127.0.0.1", rig.server.port());
+    client::Client b(content, "127.0.0.1", rig.server.port());
+    client::Client c(content, "127.0.0.1", rig.server.port());
+    const std::vector<client::Client *> all = {&a, &b, &c};
     REQUIRE(rig.until(all, [&] {
-        return a.state() == net::Client::State::joined &&
-               b.state() == net::Client::State::joined &&
-               c.state() == net::Client::State::joined;
+        return a.state() == client::Client::State::joined &&
+               b.state() == client::Client::State::joined &&
+               c.state() == client::Client::State::joined;
     }));
     // the ticks at which each player was told something new
     std::vector<std::vector<std::uint64_t>> seen(3);
@@ -493,7 +494,7 @@ TEST_CASE("each tick tells one share of the players, each every third tick") {
 
 TEST_CASE(
     "a player of a world that is mostly still is told little, and right") {
-    net::ServerOptions options;
+    server::ServerOptions options;
     options.snapshot_every = 1;
     Rig rig(options);
     const auto rock =
@@ -502,16 +503,16 @@ TEST_CASE(
         rig.game.spawn(rock);
     }
     const content::Content content = content_of(world);
-    net::Client client(content, "127.0.0.1", rig.server.port());
+    client::Client client(content, "127.0.0.1", rig.server.port());
     REQUIRE(rig.until({&client}, [&] {
-        return client.state() == net::Client::State::joined;
+        return client.state() == client::Client::State::joined;
     }));
     // let it walk, so that one thing moves among forty-two that do not
     client.press(content::Key::w, true);
     for (int i = 0; i < 300; ++i) {
         rig.step({&client});
     }
-    const net::Server::Stats stats = rig.server.stats();
+    const server::Server::Stats stats = rig.server.stats();
     MESSAGE("whole " << stats.snapshots << ", deltas " << stats.deltas
                      << ", bytes " << stats.bytes);
     CHECK(stats.snapshots >= 1);

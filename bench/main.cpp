@@ -3,9 +3,9 @@
 // Nothing here is part of `xmake test`.
 
 #include "net/delta.hpp"
-#include "net/interest.hpp"
 #include "runtime/game.hpp"
 #include "script/script.hpp"
+#include "server/interest.hpp"
 
 #include <spdlog/spdlog.h>
 
@@ -165,7 +165,7 @@ void interest(std::uint32_t count, std::uint32_t players) {
     fill(game, count, false);
     std::vector<runtime::EntityView> views;
     views.reserve(count);
-    net::Interest grid(count);
+    server::Interest grid(count);
     std::vector<net::Piece> pieces;
     pieces.reserve(net::max_pieces);
     // about 190 entities within the radius of each player

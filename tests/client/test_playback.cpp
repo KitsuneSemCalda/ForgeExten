@@ -1,6 +1,6 @@
 #include <doctest/doctest.h>
 
-#include "net/playback.hpp"
+#include "client/playback.hpp"
 
 #include <cmath>
 #include <vector>
@@ -50,7 +50,7 @@ TEST_CASE("the states around a moment are found") {
 
 TEST_CASE("what moves is drawn a little in the past, a bit every frame") {
     net::DeltaReceiver received;
-    net::Playback playback;
+    client::Playback playback;
     std::vector<net::Piece> out;
     playback.frame(received, out);
     CHECK(out.empty());
@@ -82,7 +82,7 @@ TEST_CASE("what moves is drawn a little in the past, a bit every frame") {
 
 TEST_CASE("one state lost does not stop what moves, and silence does") {
     net::DeltaReceiver received;
-    net::Playback playback;
+    client::Playback playback;
     std::vector<net::Piece> out;
     float before = 0.0f;
     int still = 0;
@@ -111,7 +111,7 @@ TEST_CASE("one state lost does not stop what moves, and silence does") {
 
 TEST_CASE("a thing comes, goes and jumps when its states say so") {
     net::DeltaReceiver received;
-    net::Playback playback;
+    client::Playback playback;
     std::vector<net::Piece> out;
     const net::Piece gone{2, 1, 0, {1.0f, 0.0f, 1.0f}};
     const net::Piece come{9, 1, 0, {2.0f, 0.0f, 2.0f}};

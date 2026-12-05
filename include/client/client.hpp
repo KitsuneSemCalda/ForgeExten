@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace forgeexten::net {
+namespace forgeexten::client {
 
 // A player's side: it joins a server, sends keys and keeps the last snapshot.
 class Client {
@@ -32,7 +32,7 @@ class Client {
     Client &operator=(const Client &) = delete;
 
     State state() const;
-    std::optional<Refusal> refusal() const;
+    std::optional<net::Refusal> refusal() const;
 
     // The entity of this player, once joined.
     std::uint32_t self() const;
@@ -41,10 +41,10 @@ class Client {
     std::uint32_t hops() const;
 
     // The newest snapshot that arrived: older ones are dropped.
-    const Snapshot &snapshot() const;
+    const net::Snapshot &snapshot() const;
 
     // The states that arrived, for Playback to draw between.
-    const DeltaReceiver &received() const;
+    const net::DeltaReceiver &received() const;
 
     // What the hud of the content shows now, as the server last said: one value
     // for each field of its lines. Nothing while it is not to be shown; a hud
@@ -53,7 +53,7 @@ class Client {
 
     // What there was to say that arrived in the last poll(), in order. Each
     // fits its message of the content. At most 64; more are lost.
-    std::span<const News> news() const;
+    std::span<const net::News> news() const;
 
     // The layers of scenery the server told of, made from the content, with the
     // cells that changed near this player as the server last said them.
@@ -69,4 +69,4 @@ class Client {
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace forgeexten::net
+} // namespace forgeexten::client

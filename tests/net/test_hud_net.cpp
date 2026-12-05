@@ -1,11 +1,11 @@
 #include <doctest/doctest.h>
 
-#include "net/client.hpp"
+#include "client/client.hpp"
 #include "net/protocol.hpp"
-#include "net/server.hpp"
 #include "runtime/game.hpp"
 #include "runtime/sentence.hpp"
 #include "script/script.hpp"
+#include "server/server.hpp"
 
 #include <chrono>
 #include <functional>
@@ -39,20 +39,20 @@ const std::string own = R"(register.hud("t:hud", { entity = "t:player",
 
 struct World {
     runtime::Game game;
-    net::Server server;
+    server::Server server;
     content::Content content;
 
     explicit World(const std::string &text)
         : game(script::load_script(text), 16),
-          server(game, net::ServerOptions{}),
+          server(game, server::ServerOptions{}),
           content(script::load_script(text)) {
         game.load(0);
     }
 
-    bool until(const std::vector<net::Client *> &clients,
+    bool until(const std::vector<client::Client *> &clients,
                const std::function<bool()> &done, int rounds = 1500) {
         for (int i = 0; i < rounds && !done(); ++i) {
-            for (net::Client *client : clients) {
+            for (client::Client *client : clients) {
                 client->poll();
             }
             server.poll();
@@ -85,7 +85,7 @@ struct World {
 };
 
 // The lines of the hud as the client would write them.
-std::vector<std::string> lines(const net::Client &client,
+std::vector<std::string> lines(const client::Client &client,
                                const content::Content &content) {
     std::vector<std::string> out;
     const auto values = client.hud();
@@ -134,9 +134,9 @@ TEST_CASE("the values of a hud come back the way they went, and only whole") {
 
 TEST_CASE("each player sees its own values, told when what is shown changes") {
     World world(world_with(own));
-    net::Client first(world.content, "127.0.0.1", world.server.port());
-    net::Client second(world.content, "127.0.0.1", world.server.port());
-    const std::vector<net::Client *> both{&first, &second};
+    client::Client first(world.content, "127.0.0.1", world.server.port());
+    client::Client second(world.content, "127.0.0.1", world.server.port());
+    const std::vector<client::Client *> both{&first, &second};
     REQUIRE(world.until(both, [&] {
         return first.hud().has_value() && second.hud().has_value();
     }));
@@ -168,7 +168,7 @@ TEST_CASE("each player sees its own values, told when what is shown changes") {
 TEST_CASE("a hud about another type is the same for every player") {
     World world(world_with(R"(register.hud("t:hud", { entity = "t:village",
         lines = { "gold {gold}" } }))"));
-    net::Client client(world.content, "127.0.0.1", world.server.port());
+    client::Client client(world.content, "127.0.0.1", world.server.port());
     REQUIRE(world.until({&client}, [&] { return client.hud().has_value(); }));
     CHECK(lines(client, world.content) == std::vector<std::string>{"gold 30"});
 }
@@ -176,15 +176,16 @@ TEST_CASE("a hud about another type is the same for every player") {
 TEST_CASE("a hud of fixed text is shown while joined, and none without one") {
     World still(world_with(R"(register.hud("t:hud", { entity = "t:player",
         lines = { "welcome" } }))"));
-    net::Client one(still.content, "127.0.0.1", still.server.port());
+    client::Client one(still.content, "127.0.0.1", still.server.port());
     CHECK_FALSE(one.hud().has_value()); // not yet joined
     REQUIRE(still.until({&one}, [&] { return one.hud().has_value(); }));
     CHECK(lines(one, still.content) == std::vector<std::string>{"welcome"});
 
     World none(world_with(""));
-    net::Client other(none.content, "127.0.0.1", none.server.port());
-    REQUIRE(none.until(
-        {&other}, [&] { return other.state() == net::Client::State::joined; }));
+    client::Client other(none.content, "127.0.0.1", none.server.port());
+    REQUIRE(none.until({&other}, [&] {
+        return other.state() == client::Client::State::joined;
+    }));
     none.until({&other}, [] { return false; }, 100);
     CHECK_FALSE(other.hud().has_value());
     CHECK(none.server.stats().huds == 0);

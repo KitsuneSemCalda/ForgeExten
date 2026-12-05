@@ -1,11 +1,13 @@
-#include "net/interest.hpp"
+#include "server/interest.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
+
+using namespace forgeexten::net;
 
 namespace {
 
@@ -141,4 +143,4 @@ void Interest::near(std::uint32_t viewer, std::vector<Piece> &out) {
     }
 }
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server

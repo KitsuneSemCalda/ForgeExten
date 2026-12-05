@@ -1,4 +1,4 @@
-#include "net/link.hpp"
+#include "server/link.hpp"
 
 #include <enet/enet.h>
 #include <spdlog/spdlog.h>
@@ -8,7 +8,9 @@
 #include <stdexcept>
 #include <vector>
 
-namespace forgeexten::net {
+namespace forgeexten::server {
+
+using namespace forgeexten::net;
 
 namespace {
 
@@ -251,4 +253,4 @@ bool Link::send(std::uint32_t zone, std::uint64_t ticket,
 void Link::poll() { impl_->poll(); }
 std::uint64_t Link::refused() const { return impl_->refused; }
 
-} // namespace forgeexten::net
+} // namespace forgeexten::server
